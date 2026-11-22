@@ -1213,8 +1213,27 @@ Still open after 2026-11-14, not authorized:
 
 Still open, not authorized here:
 
-- The Phase G items above (`explain_changed_files_history_cap` at `0/4`, docstring dedup)
-  are unchanged.
+- Closed 2026-11-22, and listed here only because this list used to write it open: the Phase G
+  items above. Docstring dedup was completed on 2026-11-14, at `7068d16` - a
+  docstring already inside the delivered span is not sent again - and is part of why the
+  baseline reads `57/66`. `explain_changed_files_history_cap` (`0/4` with the changed-file
+  signal off, its default, `3/4` with it on and `packages/pipeline/history` the only dirty
+  module) is closed as investigated, with no runtime change, and the two arms have different
+  causes. Off, only two small nested helpers - `_build_cap_groups.find` and
+  `_build_cap_groups.union` - are selected for that query, as supporting previews, and no
+  symbol carrying any of its four facts is: the miss is selection, not the preview pool. On,
+  eleven of that module's symbols are selected and carry `3/4`, but `_truncate_message_content`
+  is rank 12 of 20 and the 512-token supporting-preview pool is spent before its body. Wider
+  pools and smaller per-preview caps did not close it safely, and promoting the helper
+  unconditionally moved unrelated probes. The narrowest experiment - hoist the helper only when
+  it is already inside the 20-symbol window behind `CHANGED_FILE` - left the clean offline
+  replay identical (0 of 27 rows differ) and added the missing fact in the dirty one (1 of 27
+  rows, about 16 estimated tokens, same symbols sent); it is kept as experimental evidence and
+  is not implemented or generalized, because it names one helper and acts only behind a feature
+  that stays off by default. It cannot move the live default-arm score. Nothing was rerun: the
+  result was reconstructed from the saved artifacts of a timed-out offline investigation.
+  Evidence: `docs/live-gateway-runbook.md`, *Offline context replay of the supporting-preview
+  pool, 2026-11-22 (no runtime change)*.
 - Client-supplied messages still reach the tokenizer unescaped, by decision (2026-11-10).
   Read-only measurement of Cline's stored sessions (55, September to November, current
   backend): 27 carry chat-template tags, 217 in all, every one in a tool result (file reads

@@ -3159,6 +3159,105 @@ Gates at `67a7f7f`:
 - Ruff on the changed files: clean.
 - mypy (live-path scope): no issues in 46 source files.
 
+#### Offline context replay of the supporting-preview pool, 2026-11-22 (no runtime change)
+
+**This is an offline context replay, not a live quality run.** No gateway was started,
+restarted or called, the quality harness was not run, and nothing in `packages/`, `apps/` or
+`.env` changed. The earlier investigation run hit its time limit without writing its own report,
+so what follows was reconstructed from that run's saved artifacts under
+`build\history_cap_gap\work\` (`tables.txt`, `compact.txt`, `dirty_diff.txt`,
+`base_replay.json`, `base_case.json`, `dirty_replay.json`, `b3.json`, the `run_*.out` logs).
+Every number below was checked against them; nothing here was measured again.
+
+One claim in that run's salvaged summary is corrected here. It stated that with the changed-file
+signal off no symbol of `packages/pipeline/history` is selected at all. The saved build captures
+say otherwise: two are selected, `_build_cap_groups.find` and `_build_cap_groups.union`, as
+supporting previews. What is true is that none of the symbols carrying the probe's four facts is.
+
+*Reproduction.* The pinned offline case `gains_the_changed_file` (`packages/pipeline/history` the
+only dirty indexed module, a 4,096-token context budget) still reproduces at `f3b6a79`:
+
+| arm | estimated tokens | facts present |
+| --- | --- | --- |
+| changed-file signal off | 2,506 | `0/4` |
+| signal on, `history.py` dirty | 3,423 | `3/4` - `cap_history`, `max_current_tool_result_tokens`, `_looks_like_cline_tool_result_message` |
+
+The fact missing from both is the history-cap truncation marker
+`[... truncated by gateway history cap ...]`.
+
+*Why the two arms differ.*
+
+- **Default-off arm** (the configuration the live baseline is measured with). Twenty candidates,
+  2,506 of 4,096 estimated tokens, and only two of them from `history.py`:
+  `_build_cap_groups.find` at rank 2 (144 of a 144-char span) and `_build_cap_groups.union` at
+  rank 3 (256 of 256), both as supporting previews from the 512-token pool, which rank 5
+  (`chat_completions`, 542 of 6,243 chars) empties. `cap_history`,
+  `_looks_like_cline_tool_result_message`, the symbol defining `max_current_tool_result_tokens`
+  and `_truncate_message_content` are not in the window at all. The `0/4` is therefore a
+  selection miss, not a preview-pool miss; the pool cannot fix it.
+- **Opt-in changed-file arm.** Twenty candidates, 3,423 estimated tokens, eleven of them from
+  `history.py` (rank 1 is the promoted primary `_build_cap_groups.find`, then ranks 3 to 12).
+  Three of the four facts arrive. `_truncate_message_content` is **rank 12 of 20** and is left
+  with no preview text because the 512-token pool is already gone: `list_models` takes 732 of
+  its own 732 chars (512 to 329 tokens), `_build_cap_groups.union` takes 256 of 256 (329 to
+  265), and `_build_cap_groups` takes 1,082 of its 2,732 (265 to 0). The marker starts 885
+  characters into that helper's 1,081-character span - about 221 estimated tokens at 4.0
+  characters per token, the same at `bc87179`, `7068d16` and `f3b6a79` - so even a partly funded
+  rank 12 would not reach it. Phase G2 recorded the same helper one rank higher, at rank 11, and its "253 preview tokens"
+  was measured differently; both readings say the pool does not reach the marker, and the rank
+  difference is recorded here rather than replacing G2's.
+
+*Replay totals.* These count facts present in the serialized repository context. They are not
+model-answer scores and do not replace the live `57/66` baseline.
+
+| replay at `f3b6a79` | scored facts | replay-only | context chars | estimated tokens |
+| --- | --- | --- | --- | --- |
+| clean tree, signal off (default) | 59/66 | 8/8 | 386,335 | 78,105 |
+| `history.py` dirty, signal on | 62/66 | 8/8 | 389,076 | 78,835 |
+
+*Candidates, all applied in memory over the same index; production files untouched.* Scored
+facts are out of 66 and the target column is `explain_changed_files_history_cap`.
+
+| id | change | clean scored | facts lost | target | side effects |
+| --- | --- | --- | --- | --- | --- |
+| A1 | supporting pool 1024 | 60 | none | unchanged | +4,266 tokens, 18 probes resized, 1 unrelated fact gained |
+| A2 | pool 2048 | 58 | 2 | unchanged | reject |
+| A3 | pool 4096 | 58 (replay-only 6/8) | 3 | unchanged | reject |
+| C1 / C2 | pool 512, per-preview cap 32 / 24 tokens | 57 | 2 | unchanged | reject |
+| C3 | pool 512, per-preview cap 16 tokens | 58 | 2 | unchanged | reject |
+| B1 | helper promoted to rank 2 in every arm | 60 | none | `0 -> 1/4`, marker only | +663 tokens, 10 unrelated probes reordered |
+| B1C2 | B1 plus a 24-token cap | 57 | 2 | - | reject |
+| B2 | helper promoted to rank 2 only under the working-tree bonus | 59 (unchanged) | dirty: replay-only `8/8 -> 4/8` | dirty `3 -> 4/4` | pulls the helper into unrelated requests; reject |
+| B3 | hoist the helper only when it is already inside the 20-symbol window with `CHANGED_FILE` | 59 (0 of 27 rows differ) | none | dirty `3 -> 4/4` | dirty: 1 of 27 rows differs, +16 tokens; pinned case `4/4` |
+
+Wider pools moved context without reaching the marker; smaller per-preview caps lost existing
+facts; broader helper promotion (B1, B2) reordered or re-selected unrelated probes. B3, checked
+row by row against the saved replays, differs from the clean HEAD replay in none of its 27 rows
+and from the dirty HEAD replay in exactly one - `explain_changed_files_history_cap`, facts 3 to
+4, 3,423 to 3,439 estimated tokens, with the same set of symbols sent, so only the delivered
+preview text moved. The other four offline changed-file cases (`named_in_query`,
+`path_token_gate`, `evicts_the_asked_about_file`, `dirty_file_the_query_ignores`) give the same
+verdicts and facts under B3 as at HEAD; in the pinned case's changed arm the helper lands at rank
+3 of 20.
+
+**Decision.** No runtime change. B3 is rejected as a production candidate: it names one helper,
+no general rule (for example, ordering changed-file supporting symbols so a promoted module's
+previews come first) has been designed or replayed, and it acts only behind
+`APP_REPOSITORY_CONTEXT_CHANGED_FILES_ENABLED`, which stays off by default, so it cannot move the
+live default-arm `0/4` at all. The stale tuning item is closed as investigated with no change,
+and B3 is kept only as evidence that a narrowly reordered opt-in arm can expose the marker. No
+further run is needed just to expand the per-symbol table or rewrite the full Phase G2
+comparison; the saved evidence settles this decision. Widening `_query_targets_history_cap` to
+match this probe's wording stays rejected for the reason G2 gave: it fits the probe, not the
+code.
+
+*History-shape state, verified after the investigation.* `APP_HISTORY_SHAPE_LOG_ENABLED` is now
+enabled on the live gateway. A request made after the corrected restart recorded
+`history.shape.schema` as `history-shape-v2` with `status` `measured`, inside a `history` block
+whose `cap_enabled` remained false; that observation selects and enables no cap. The 126 requests
+the timed-out investigation left in the session log ran before that restart and carry no
+`history.shape` at all, so they are not shape measurements and are not counted as any.
+
 ### Phase H1: probe-set expansion, 2026-11-09/10 (roadmap Phase H)
 
 Roadmap Phase H1 grew `PROBES` from 11 probes and 30 facts to 25 probes and 66 facts, so that

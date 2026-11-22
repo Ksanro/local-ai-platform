@@ -3,7 +3,34 @@
 This file is the current runtime snapshot. It intentionally describes only
 what matters for the live gateway path and calls out dormant code explicitly.
 
-Last reviewed: 2026-11-22 (No new phase, no gateway code change. The client half of
+Last reviewed: 2026-11-22 (No new phase, no gateway code change. The stale
+`explain_changed_files_history_cap` tuning item is closed as investigated, with no runtime
+change, and the reading that the Phase G items were still open is corrected: docstring dedup
+shipped at `7068d16`. The probe's `0/4` with the changed-file signal off - the default the live
+baseline is measured with - is a selection miss: only two nested helpers of
+`packages/pipeline/history`, `_build_cap_groups.find` and `_build_cap_groups.union`, are selected
+for it as supporting previews, and none of the four symbols carrying its facts is. Its `3/4` with
+the signal on and that file the only dirty module is a preview-pool miss: eleven of its symbols
+are selected, and `_truncate_message_content`, which holds the history-cap truncation marker,
+sits at rank 12 of 20 behind a 512-token supporting pool spent by `list_models`,
+`_build_cap_groups.union` and part of `_build_cap_groups`. The measurements come from an offline
+context replay whose run timed out before writing its report; its saved artifacts were reviewed
+and used to reconstruct the result, nothing was rerun, and no gateway was restarted or called:
+`59/66` scored facts and `8/8` replay-only facts clean, `62/66` and `8/8` with `history.py`
+dirty and the signal enabled. Those are facts present in the serialized
+repository context, not model-answer scores, and they do not replace the live `57/66` baseline.
+The narrowest experiment hoisted that helper only when it was already inside the 20-symbol window
+behind `CHANGED_FILE`; it left the clean replay identical (0 of 27 rows differ) and added the
+marker in the dirty one (1 of 27 rows, about 16 estimated tokens), and it is rejected as a
+production change - it names one helper, no general rule was demonstrated, and it acts only behind
+a feature that stays off by default - kept only as evidence that a narrowly reordered opt-in arm
+can expose the marker. Separately, `APP_HISTORY_SHAPE_LOG_ENABLED` is now enabled on the live
+gateway: a request after the corrected restart recorded `history.shape.schema` =
+`"history-shape-v2"` with `status` = `"measured"` while `history.cap_enabled` stayed false, which
+selects and enables no cap. See `docs/live-gateway-runbook.md`, *Offline context replay of the
+supporting-preview pool, 2026-11-22 (no runtime change)*.)
+
+Previous review: 2026-11-22 (No new phase, no gateway code change. The client half of
 explicit session correlation has been proven with a patched client, and it is still
 not live. A locally patched Cline CLI (built from upstream `cline/cline`, an opt-in
 `sendSessionIdHeader` boolean on an `openai-compatible` provider entry) sent
@@ -1038,7 +1065,12 @@ environment uses whatever Python uv discovers, against `requires-python = ">=3.1
   Phase G then changed delivery itself (per-symbol spans, module import lines). It
   left `explain_changed_files_history_cap` at `0/4` live: the truncation marker
   sits 253 preview tokens deep at rank 11, past the 512-token supporting pool. G2
-  found no split of that pool that reaches it. At 11 probes the run-to-run noise
+  found no split of that pool that reaches it. What G2 measured stands as recorded, but the
+  probe is not awaiting a builder fix: it was closed on 2026-11-22 as investigated, with no
+  runtime change, and the default-off `0/4` has a different cause from the opt-in `3/4` - with
+  the changed-file signal off no symbol of `packages/pipeline/history` that carries any of the
+  four facts is selected at all, and with it on the marker helper is rank 12 of 20 (it was rank
+  11 at Phase G2), past the 512-token supporting pool. At 11 probes the run-to-run noise
   was about 1 fact in 30, so Phase H1 expanded the set to 25 probes and 66 facts
   (`53/66` with context versus `3/66` without at `4d98e13`). Two of those misses came
   from literal think tags in injected source reaching the model as control tokens;
