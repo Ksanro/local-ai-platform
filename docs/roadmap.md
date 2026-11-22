@@ -1197,6 +1197,19 @@ Still open after 2026-11-14, not authorized:
   revisits it.
 - One offline replay scored the 25 probes `53/66` instead of `59/66` and did not reproduce;
   cause unknown. Re-run once before believing a regression that drops whole test modules.
+- Grouping live session logs by actual client session - blocked upstream, nothing to do
+  here (2026-11-22). The gateway receiver (`APP_SESSION_CORRELATION_ENABLED`, off) is done
+  and needs no change: a locally patched Cline sending `X-Cline-Session-ID` was recorded
+  as `source: "client"` with its exact session id, while the released CLI 3.0.75 sends
+  nothing (runbook, *End-to-end with a patched client, 2026-11-22*). The blocker is
+  cline/cline#15424, an existing request for an opt-in session id on custom providers,
+  which has the evidence and no maintainer response yet. Do not file a fork, PR or
+  competing request before a maintainer responds there, and do not rework the local
+  boolean patch toward that discussion's `stickySession` proposal in advance: the patch
+  is evidence that the client change works, not the selected design. Keep the production
+  knob off until a released Cline sends the header; then turn it on, confirm one
+  `source: "client"` record from real traffic, and only then add session grouping to
+  `scripts/analyze_sessions.py`.
 
 Still open, not authorized here:
 

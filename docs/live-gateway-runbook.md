@@ -4815,10 +4815,72 @@ backend was called, and no stored transcript was used as an inbound request.
 
 - The client half. Until Cline sends `X-Cline-Session-ID` for this endpoint
   behind its own explicit opt-in, the feature is a receiver with nothing to
-  receive, and the honest state of live records is `absent`.
+  receive, and the honest state of live records is `absent`. Proven possible with
+  a patched client on 2026-11-22 (next section); still open, because no released
+  Cline sends it.
 - History capping is untouched here: `history_cap_enabled` still defaults to
   false, `history_cap_tokens` still defaults to 0, and no cap budget is selected
   or measured by this change.
 - Nothing was wired into `scripts/analyze_sessions.py`: grouping session logs by
   `session.id`, and reporting the `source` histogram beside any conclusion drawn
   from that grouping, belongs to the run that first sees a real `client` record.
+
+### End-to-end with a patched client, 2026-11-22
+
+Question: does a real Cline session, once its client sends the header, produce
+`source: "client"` records through this receiver? Yes - with a patched client. No
+released Cline sends the header, so nothing here is live.
+
+**Client.** Upstream `cline/cline` at `0905e82` (SDK packages 0.2.1, CLI 3.0.74),
+patched locally with an opt-in boolean, `sendSessionIdHeader`, on a provider entry.
+When it is `true` on an `openai-compatible` entry, each request carries
+`X-Cline-Session-ID: <session id>`. It is only sent to that entry's own `baseUrl`,
+only if the id matches `^[A-Za-z0-9._:-]{1,64}$` (the same rule this receiver applies;
+otherwise nothing is sent and nothing is trimmed), and it replaces a static header
+of the same name in any case. The CLI ran from source with bun, with its own
+`--config`/`--data-dir`, home and temp folders redirected, and its own hub port,
+so the installed Cline and its running hub were not touched. `--data-dir` forces the
+in-process backend (`backendMode: local`); the hub-daemon backend reaches the same
+provider-config function but was not exercised end to end.
+
+**Gateway.** A second instance, not the live one: a clean `git archive` of `fe2e9c5`
+(no `.env`, so the shell environment is authoritative), port 8011, `openai` provider
+to the usual vLLM `qwen3.8-flash-next`, `APP_SESSION_CORRELATION_ENABLED=true`,
+repository context off, its own session-log file. The live gateway on 8001 and its
+log were unchanged throughout, and the instance was stopped afterwards.
+
+| Request | Client | Opt-in | Cline session id | `session` record |
+|---|---|---|---|---|
+| curl sanity check | header set by hand | - | - | `client`, `curl-probe_1` |
+| 1 | patched | absent | `1795333118589_b8whw` | `absent` |
+| 2 | patched | `true` | `1795333147831_aths4` | `client`, `1795333147831_aths4` |
+| 3 | patched | `true` | `1795333153545_eng4x` | `client`, `1795333153545_eng4x` |
+| 4, 5 | patched, `read_file` tool, 2 requests | `true` | `1795333180768_uhfi0` | both `client`, `1795333180768_uhfi0` |
+| 6 | released CLI 3.0.75 | `true` (ignored) | `1795333190009_84hus` | `absent` |
+
+Each `client` id is byte for byte the name of the session folder Cline wrote; two
+sessions gave two ids, and one session's requests shared one. The receiver code was
+not changed for this, and no change is needed.
+
+**Upstream.** Cline's contribution rules require an approved issue or discussion
+before a feature PR, and the request already existed: cline/cline#15424, "Let custom
+providers opt in to sending the session id (stickySession)", which proposes a
+configurable header-or-body field on custom providers - a superset of the boolean
+above, and compatible with this receiver by naming `X-Cline-Session-ID` as the field.
+Related, and not ours: cline/cline#14059 / PR #14151 (an always-on
+`x-litellm-trace-id`, open since 2026-09-15 and still awaiting review) and #15600 (placeholders in custom
+header values). On 2026-11-22 #15424 was upvoted and given this evidence in one
+comment; no fork, branch push, PR or new discussion was created.
+
+**State, and what to do next.**
+
+- The boolean patch is evidence that the client change works, not the selected
+  upstream design. It is kept unchanged as a local reference (one commit on a local
+  branch of the upstream clone, outside this repository's tracked tree). Do not rework
+  it toward `stickySession` before a maintainer responds: they may choose another API.
+- Wait for a maintainer on #15424. Open a PR only after they agree a direction, built
+  to that direction, with these safeguards and this end-to-end check repeated.
+- Keep `APP_SESSION_CORRELATION_ENABLED` off on the production gateway until a
+  released Cline sends the header. Then enable it, confirm one `source: "client"`
+  record from real traffic with *Reading it* above, and only then add grouping by
+  `session.id` to `scripts/analyze_sessions.py`.

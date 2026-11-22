@@ -3,7 +3,28 @@
 This file is the current runtime snapshot. It intentionally describes only
 what matters for the live gateway path and calls out dormant code explicitly.
 
-Last reviewed: 2026-11-17 (No new phase. The gateway half of explicit client
+Last reviewed: 2026-11-22 (No new phase, no gateway code change. The client half of
+explicit session correlation has been proven with a patched client, and it is still
+not live. A locally patched Cline CLI (built from upstream `cline/cline`, an opt-in
+`sendSessionIdHeader` boolean on an `openai-compatible` provider entry) sent
+`X-Cline-Session-ID` to a second gateway built from `fe2e9c5` with
+`APP_SESSION_CORRELATION_ENABLED=true`, and every opted-in request was recorded as
+`source: "client"` with Cline's own session id, byte for byte - including both requests
+of one tool-using session, which carried the same id. The same patched CLI without the
+opt-in, and the released CLI 3.0.75 with it, were recorded as `source: "absent"`: no
+released Cline sends the header. The receiver needed nothing; it behaved exactly as
+specified on 2026-11-17. Upstream, the request already existed as discussion
+cline/cline#15424 ("Let custom providers opt in to sending the session id
+(stickySession)", a configurable header-or-body field), so no competing request or PR
+was filed; it was upvoted and given the end-to-end evidence, and is the blocker, with
+no maintainer response yet. The boolean patch is evidence that the client change works,
+not the selected upstream design - the maintainers may choose a different API - and is
+kept unchanged as a local reference. The production gateway keeps
+`APP_SESSION_CORRELATION_ENABLED` off until a released Cline sends the header. See
+`docs/live-gateway-runbook.md`, *Client Session Correlation (receiver, opt-in)*,
+*End-to-end with a patched client, 2026-11-22*.)
+
+Previous review: 2026-11-17 (No new phase. The gateway half of explicit client
 session correlation landed, and it is a receiver, not an end-to-end feature.
 `APP_SESSION_CORRELATION_ENABLED` (false by default, false in every tracked
 configuration) lets `apps/gateway/api/chat.py` read one dedicated request header -
@@ -1043,9 +1064,12 @@ environment uses whatever Python uv discovers, against `requires-python = ">=3.1
 - Live session logs cannot yet be grouped by actual client session. The gateway
   receiver is in place and off by default (`APP_SESSION_CORRELATION_ENABLED`); the
   open item is the client, which does not transmit `X-Cline-Session-ID` for the
-  `openai-compatible` provider in Cline 3.0.74. Enabling the gateway knob before
-  that change lands records `session.source: "absent"` on every request, and there
-  is deliberately no transcript-derived fallback to substitute - the gateway-owned
-  lineage design that would have supplied one was rejected for two reproducible
-  silent-merge defects. No feature is end-to-end live until a controlled request
-  produces a `source: "client"` record.
+  `openai-compatible` provider in any released Cline (3.0.74, and 3.0.75 checked
+  2026-11-22). Enabling the gateway knob before that change lands records
+  `session.source: "absent"` on every request, and there is deliberately no
+  transcript-derived fallback to substitute - the gateway-owned lineage design that
+  would have supplied one was rejected for two reproducible silent-merge defects.
+  A controlled request from a locally patched Cline did produce `source: "client"`
+  on 2026-11-22, so the path is proven; it is not live, because no released client
+  sends the header. Upstream blocker: cline/cline#15424, awaiting a maintainer.
+  The production knob stays off until a released Cline sends the header.
