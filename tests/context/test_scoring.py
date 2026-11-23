@@ -5,16 +5,21 @@ Tests covering:
 - CamelCase decomposition
 - Stop word degradation guard (all-stop words query returns original tokens)
 - Generic code-discussion word removal
+- Boundary-form caching in score_candidate_v2 name matching
 """
 
 from __future__ import annotations
 
 import pytest
 
+from packages.context import scoring
+from packages.context.models import ContextCandidate
 from packages.context.scoring import (
-    STOP_WORDS,
     CODE_DISCUSSION_WORDS,
+    STOP_WORDS,
+    RankingReason,
     normalise_query_text,
+    score_candidate_v2,
 )
 
 
@@ -165,3 +170,117 @@ class TestNormaliseQueryTextEdgeCases:
         tokens = normalise_query_text("test123 foo")
         assert "test123" in tokens
         assert "foo" in tokens
+
+
+class TestBoundaryFormsCachedPerSegment:
+    """Phase 1 name matching computes each reached segment's boundary forms once.
+
+    ``_boundary_phrase_forms`` depends only on the name segment, never on the
+    query token, so ``score_candidate_v2`` memoises it per candidate.  The
+    scores and reason orders pinned below are the values the scorer produced
+    before the memoisation existed, so the cache cannot quietly change them.
+    """
+
+    NAME = "packages.auth_layer.UserManager"
+    MODULE = "packages/auth_layer/manager.py"
+    SEGMENTS = ["packages", "auth_layer", "UserManager"]
+
+    @staticmethod
+    def _candidate(qualified_name: str, module: str) -> ContextCandidate:
+        """Build a candidate; only name and module matter for these scores."""
+        return ContextCandidate(
+            symbol_id=qualified_name,
+            qualified_name=qualified_name,
+            module=module,
+        )
+
+    @staticmethod
+    def _spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        """Wrap the helper so every segment passed to it is recorded."""
+        calls: list[str] = []
+        original = scoring._boundary_phrase_forms
+
+        def spy(segment: str) -> set[str]:
+            calls.append(segment)
+            return original(segment)
+
+        monkeypatch.setattr(scoring, "_boundary_phrase_forms", spy)
+        return calls
+
+    @pytest.mark.parametrize(
+        "tokens",
+        [
+            ["alpha"],
+            ["alpha", "bravo"],
+            ["alpha", "bravo", "charlie", "delta"],
+        ],
+    )
+    def test_forms_computed_once_per_segment(
+        self, monkeypatch: pytest.MonkeyPatch, tokens: list[str]
+    ) -> None:
+        """No token count makes the helper run more than once per segment.
+
+        None of these tokens match, so every segment is reached by every token;
+        without the cache the helper would run ``len(tokens) * 3`` times.
+        """
+        calls = self._spy(monkeypatch)
+        candidate = self._candidate(self.NAME, self.MODULE)
+
+        score, reasons = score_candidate_v2(candidate, tokens)
+
+        assert score == 5
+        assert reasons == [RankingReason.PUBLIC_NAME]
+        assert calls == self.SEGMENTS
+
+    def test_forms_reused_by_a_later_token(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A segment reached by an earlier token is not recomputed for a later one.
+
+        The first token walks all three segments without matching, then the
+        second token matches the first segment from the cache; the uncached
+        scorer made four calls here.
+        """
+        calls = self._spy(monkeypatch)
+        candidate = self._candidate(self.NAME, self.MODULE)
+
+        score, reasons = score_candidate_v2(candidate, ["alpha", "packages"])
+
+        assert score == 115
+        assert reasons == [
+            RankingReason.EXACT_SYMBOL_NAME,
+            RankingReason.TOKEN_MATCH,
+            RankingReason.PUBLIC_NAME,
+        ]
+        assert calls == self.SEGMENTS
+
+    def test_unreached_segments_are_not_precomputed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The cache stays lazy: a match on the first segment skips the rest."""
+        calls = self._spy(monkeypatch)
+        candidate = self._candidate(self.NAME, self.MODULE)
+
+        score, reasons = score_candidate_v2(candidate, ["packages"])
+
+        assert score == 115
+        assert reasons == [
+            RankingReason.EXACT_SYMBOL_NAME,
+            RankingReason.TOKEN_MATCH,
+            RankingReason.PUBLIC_NAME,
+        ]
+        assert calls == ["packages"]
+
+    def test_empty_forms_set_is_cached(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An empty set of forms counts as computed and is reused.
+
+        An underscore-only segment has no boundary forms, so a truthiness check
+        instead of an ``is None`` check would recompute it once per token.
+        """
+        assert scoring._boundary_phrase_forms("___") == set()
+
+        calls = self._spy(monkeypatch)
+        candidate = self._candidate("packages.___.SessionStore", "packages/store.py")
+
+        score, reasons = score_candidate_v2(candidate, ["alpha", "bravo", "charlie"])
+
+        assert score == 5
+        assert reasons == [RankingReason.PUBLIC_NAME]
+        assert calls == ["packages", "___", "SessionStore"]
+        assert calls.count("___") == 1

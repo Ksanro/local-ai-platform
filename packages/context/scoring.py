@@ -591,9 +591,15 @@ def score_candidate_v2(
     # the score to prevent it from outranking simpler names.
     exact_symbol = False
     seg_length_penalty = 0
+    # Boundary forms depend only on the segment, never on the query token, so
+    # each segment reached is computed at most once for this candidate.
+    forms_by_index: list[set[str] | None] = [None] * len(name_segments)
     for token in query_tokens:
-        for seg in name_segments:
-            segment_forms = _boundary_phrase_forms(seg)
+        for seg_index, seg in enumerate(name_segments):
+            segment_forms = forms_by_index[seg_index]
+            if segment_forms is None:
+                segment_forms = _boundary_phrase_forms(seg)
+                forms_by_index[seg_index] = segment_forms
             if seg.lower() == token or token in segment_forms:
                 exact_symbol = True
                 # Check if this matched segment is a non-prefix substring
