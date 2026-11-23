@@ -1213,6 +1213,30 @@ Still open after 2026-11-14, not authorized:
 
 Still open, not authorized here:
 
+- Closed 2026-11-23 with no code change of its own: the scoring-loop hoist at `5c59a04`
+  (`_boundary_phrase_forms` cached per name segment in `score_candidate_v2`, once per
+  segment instead of once per query token x segment) is committed and was smoke-validated
+  on the live gateway the same day. A first sample was discarded because a client killed
+  by a tool timeout re-sent one marker, and a duplicated marker ends the statistical
+  comparison under the measurement protocol. The clean second run (prefix
+  `SCORING_HOIST_LIVE_5C59A04_R2_`, no preflight chat request, dispatch recorded before
+  every send so a marker can never be sent twice) planned 22 requests and produced exactly
+  22 gateway records under 22 distinct markers - 5 unscored warm-ups and 17 measured - all
+  HTTP 200, all `status: ok` and `context.status: assembled`, no error and no empty reason,
+  `timing.stages.repository_context_ms` medians 597.1 / 432.3 / 590.3 / 1015.8 / 2103.5 ms
+  at 21 / 12 / 22 / 42 / 112 marked query tokens. That sample is an operational check of
+  the real request path, not a causal before/after measurement: correctness rests on the
+  earlier byte-identical offline replay and the tests committed with the change; the marker
+  line adds 8-10 query tokens to every arm; every live median sits above its offline
+  counterpart; the offline run used a controlled exported repository/index with cleared
+  tracker state while the live run used runtime index/config/state; and load may have
+  differed. No mechanism is claimed for the
+  warm-up values differing from the measured repeats. Evidence:
+  `build/scoring_loop_hoist_live/report_r2.md` (the discarded first run remains in the same
+  directory as `report.md`) and `docs/live-gateway-runbook.md`, *Scoring-Loop Boundary-Form
+  Hoist - Live Smoke Sample (2026-11-23)*.
+  Open, and deliberately not part of that commit: lowercase and precomputed symbol data, a
+  separate ranking-data optimization that has not been tried or measured.
 - Closed 2026-11-22, and listed here only because this list used to write it open: the Phase G
   items above. Docstring dedup was completed on 2026-11-14, at `7068d16` - a
   docstring already inside the delivered span is not sent again - and is part of why the

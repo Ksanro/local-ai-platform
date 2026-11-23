@@ -3,7 +3,38 @@
 This file is the current runtime snapshot. It intentionally describes only
 what matters for the live gateway path and calls out dormant code explicitly.
 
-Last reviewed: 2026-11-22 (No new phase, no gateway code change. The stale
+Last reviewed: 2026-11-23 (No new phase, no gateway code change in this pass. The
+committed scoring-loop hoist at `5c59a04` - `_boundary_phrase_forms` cached per name
+segment in `score_candidate_v2`, so it runs at most once per segment instead of once
+per query token x segment - has been smoke-validated on the live gateway. Correctness
+of that change rests on the earlier byte-identical offline replay and the tests
+committed with it; this pass only confirmed the stage completes normally on the real
+request path. A first attempt at the sample was **discarded**: a client killed by a
+tool timeout re-sent one marker, so a marker appeared twice in the log, and the
+protocol requires stopping the statistical comparison when any marker is duplicated.
+The sample below is a clean second run - prefix `SCORING_HOIST_LIVE_5C59A04_R2_`, no
+preflight chat request, 22 sequential marked requests through `http://127.0.0.1:8001`
+(`qwen38-27b`, `temperature: 0`, `max_tokens: 1`) producing exactly 22 records under 22
+distinct markers: 5 unscored warm-ups plus 17 measured (`explain_live_path` x5, three
+repeats each of the synthetic arms at 12 / 22 / 42 / 112 marked query tokens). All 22
+returned HTTP 200 and were logged `status: ok`, `context.status: assembled`, with no
+`error`, no `empty_reason`, and `symbols_selected` and `estimated_tokens` constant
+inside each arm. `timing.stages.repository_context_ms` medians: 597.1 (`explain_live_path`),
+432.3, 590.3, 1015.8, 2103.5 ms. Marginal cost 16.8 ms per query token against 13.9
+ms/token across the same span offline, descriptively only - the paths and request shapes
+differ - and no multi-second-per-token behaviour. This is an operational smoke sample,
+**not** a paired live before/after comparison: the marker sits on its own line inside the
+measured message and adds 8-10 query tokens to every arm, every live median sits above
+its offline counterpart, the offline run used a controlled exported repository/index
+with cleared tracker state while the live run used runtime index/config/state, and load
+may have differed. No
+mechanism is claimed for the warm-up values differing from the measured repeats. See
+`docs/live-gateway-runbook.md`, *Scoring-Loop Boundary-Form Hoist - Live Smoke Sample
+(2026-11-23)*, and `build/scoring_loop_hoist_live/report_r2.md`. Lowercase and
+precomputed symbol data stay a separate, untried optimization and are not part of this
+change.)
+
+Previous review: 2026-11-22 (No new phase, no gateway code change. The stale
 `explain_changed_files_history_cap` tuning item is closed as investigated, with no runtime
 change, and the reading that the Phase G items were still open is corrected: docstring dedup
 shipped at `7068d16`. The probe's `0/4` with the changed-file signal off - the default the live

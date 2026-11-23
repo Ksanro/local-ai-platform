@@ -4983,3 +4983,116 @@ comment; no fork, branch push, PR or new discussion was created.
   released Cline sends the header. Then enable it, confirm one `source: "client"`
   record from real traffic with *Reading it* above, and only then add grouping by
   `session.id` to `scripts/analyze_sessions.py`.
+
+## Scoring-Loop Boundary-Form Hoist - Live Smoke Sample (2026-11-23)
+
+**What was checked.** Commit `5c59a04`, "perf(context): cache boundary forms per
+symbol segment": `_boundary_phrase_forms(segment)` is now computed at most once per
+name segment inside `score_candidate_v2` instead of once per (query token x name
+segment). This section records that the committed change completes normally on the real
+request path. It is an operational smoke measurement, **not** a causal before/after
+benchmark of the change.
+
+The numbers here come from a second run. The first run was **discarded**: a client
+process killed by a 30-second tool timeout re-sent one marker after the gateway had
+already logged it, so that marker appeared twice, and the protocol requires stopping the
+statistical comparison as soon as any marker is duplicated - continuing by attributing
+records to log byte offsets was not an authorized workaround. The first run's artifacts
+stay in `build/scoring_loop_hoist_live/` (`report.md`, `requests.jsonl`, `evidence.json`)
+for audit, unchanged; none of its figures, and neither its preflight probe nor its
+duplicate record, appear below.
+
+**Correctness is established elsewhere.** Byte-identical output on the offline replay
+and the focused tests committed with `5c59a04` (`bash
+scripts/precommit_test_gate.sh`, offline A/B and regression checks) carry the
+correctness claim. Nothing here re-litigates it: no answer quality was judged, and
+generation was pinned to `temperature: 0`, `max_tokens: 1`.
+
+**Setup.** Gateway already running on `http://127.0.0.1:8001` with `5c59a04`; not
+restarted, not reconfigured, `.env` not read. `POST /v1/chat/completions`, model
+`qwen38-27b`, `stream: false`, one user message per request, sequential, launched once as
+a background process. No preflight chat request was sent - `/health` was checked, and
+nothing else, before the sample. Query text is imported from the saved offline
+experiment (`build/repository_context_profile/hoist/hoist.py`: `query(k)` and
+`EXPLAIN_PROMPT`), so the arms are the offline ones. Each message began with a marker
+line `SCORING_HOIST_LIVE_5C59A04_R2_<arm>_<repeat>`, then the query text on the next
+line. A dispatch line is written and fsynced before every send and the harness refuses a
+marker already in its manifest, so a marker is sent once or never.
+
+The request schema has no non-query field that reaches a session record
+(`ChatCompletionRequest` accepts extras, `_build_record` reads only `model`, `stream`
+and `messages`), so the marker necessarily sits inside the measured text. It adds
+8-10 `normalise_query_text` tokens to every arm:
+
+| arm | offline tokens | live tokens |
+| --- | --- | --- |
+| `3` | 3 | 12 |
+| `12` | 12 | 22 |
+| `32` | 32 | 42 |
+| `102` | 102 | 112 |
+| `explain_live_path` | 13 | 21 |
+
+**Sample.** 22 planned requests, 22 distinct markers, 22 gateway records: 5 unscored
+warm-ups (one per arm) then 17 measured (`explain_live_path` x5, each synthetic arm x3).
+All 22 returned HTTP 200. Extracted with `build/scoring_loop_hoist_live/collect_r2.py`
+from `logs/cline_sessions.jsonl`, keeping only records whose `last_user_message` starts
+with the R2 prefix; other, unrelated records fall inside the same byte range because the
+gateway was serving concurrent traffic, and they are counted and never read - the count
+depends on how far the live log has grown when the collector runs, so it is not a property
+of the sample. Field: `timing.stages.repository_context_ms`.
+
+| arm | n | values (ms) | min | median | max | mean | `context.status` | symbols | est. tokens |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `explain_live_path` | 5 | 634.7, 521.7, 669.4, 558.8, 597.1 | 521.7 | 597.1 | 669.4 | 596.3 | `assembled` | 5 | 3925 |
+| `3` | 3 | 547.8, 432.3, 392.2 | 392.2 | 432.3 | 547.8 | 457.4 | `assembled` | 20 | 3290 |
+| `12` | 3 | 632.3, 590.3, 520.7 | 520.7 | 590.3 | 632.3 | 581.1 | `assembled` | 20 | 3290 |
+| `32` | 3 | 1268.0, 1015.8, 882.5 | 882.5 | 1015.8 | 1268.0 | 1055.4 | `assembled` | 20 | 3290 |
+| `102` | 3 | 2103.5, 1986.6, 2119.7 | 1986.6 | 2103.5 | 2119.7 | 2069.9 | `assembled` | 20 | 3290 |
+
+Every record read `status: ok` with an empty `error` and an empty
+`context.empty_reason`, `context.status` was `assembled` on all 22, and symbol counts and
+`estimated_tokens` were constant within each arm. The validation gate checked, and all
+passed: 22 matching records, 22 distinct markers, one record and one client result row
+for every planned marker, no unplanned marker, 22 HTTP 200 responses, all records
+`status: ok`, all `context.status: assembled`, every error and empty-reason field empty,
+nothing missing, duplicated or ambiguous.
+
+Warm-ups, kept separate and excluded from the table above: 640.5 / 497.3 / 646.0 /
+947.9 / 2060.2 ms. Warm-up values differed from their arm's measured repeats in both
+directions. That is all that is said about it: this sample cannot see cache state, so
+cold caches, first-touch preview reads, or the restart are not offered as explanations.
+
+**Reading, and what it does not support.** Against the saved offline post-hoist medians
+(234 / 336 / 716 / 1585 ms at 3 / 12 / 32 / 102 tokens, `explain_live_path` 366 ms), every
+live median here (432.3 / 590.3 / 1015.8 / 2103.5 / 597.1 ms) is higher, and every live
+query is 8-10 tokens longer than its offline twin. Both measurements time
+`RepositoryContextStage` execution; HTTP handling, middleware, session logging and the
+provider call are outside `repository_context_ms`. They are still not interchangeable:
+the offline run used a controlled exported repository/index with tracker state cleared,
+while the live run used the gateway's runtime index, configuration and state under
+concurrent traffic. Descriptively,
+marginal cost across the 22-to-112-token span is 16.8 ms per query token live against
+13.9 ms per token over the same span offline - the paths and request shapes differ, so
+that is a comparison of shape, not a measurement of the hoist. Nothing in the sample shows
+multi-second-per-token behaviour.
+
+Do not upgrade this to a before/after number. The earlier unpaired live Cline traffic
+(median 4,011.3 ms, mean 4,382.3 ms, p95 6,916.6 ms over 126 requests) differs in request
+shape, not in build: real Cline requests carry multi-kilobyte task text and long
+histories, and nothing about this change can be inferred from that gap either way. The
+marker lengthened every live query. Load, cache state and index activity may differ
+between any two runs, and
+concurrent Cline traffic was running throughout. As a caution against reading one live
+sample as a number: this build was sampled twice on the same day and the two samples
+disagreed (arm `32` median 1015.8 ms here, 742.0 ms in the discarded run; arm `102`
+2103.5 against 1668.5), with no mechanism established for the difference. That a live
+value can exceed an offline median is not by itself a failure, and nothing here was traced
+to this change.
+
+**Still open, not tried here.** Lowercase and precomputed symbol data remain a separate
+possible optimization; they were not included in `5c59a04` and were not measured.
+
+Evidence: `build/scoring_loop_hoist_live/` - second run (`report_r2.md`, `run_live_r2.py`,
+`requests_r2.jsonl`, `collect_r2.py`, `evidence_r2.json`, `run_r2.out`) and, kept for
+audit only, the discarded first run (`report.md`, `run_live.py`, `requests.jsonl`,
+`collect.py`, `evidence.json`).
