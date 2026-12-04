@@ -141,12 +141,14 @@ changes.
 
 ```json
 [{"model":"qwen38-27b","backend_model":"qwen3.8-flash-next","provider":"openai",
-  "base_url":"http://100.106.236.88:18300/v1","context_window":262144}]
+  "base_url":"http://192.168.0.152:18300/v1","context_window":262144}]
 ```
 
-That is the live identity as of the 2026-10-31 review: the `qwen38-27b` client
-alias routes through the `openai` provider to a vLLM server hosting
-`qwen3.8-flash-next` on port `18300`. The alias is kept stable so clients do not
+That is the live identity as of 2026-12-04: the `qwen38-27b` client
+alias routes through the `openai` provider to the LAN server at
+`192.168.0.152:18300` hosting `qwen3.8-flash-next` (262144 context, text-only
+input). It replaced the earlier backend at `100.106.236.88:18300`, which no
+longer answers. The alias is kept stable so clients do not
 change when the served checkpoint does, so an older document naming SGLang on
 port `30000` for this alias records where a measurement was made, not where
 requests go now. The remote service on port `30000` belongs to another

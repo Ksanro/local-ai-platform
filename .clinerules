@@ -62,7 +62,7 @@ Every request resends the whole conversation, so anything read stays in context 
 ## Gateway / Backend
 
 - Gateway runs locally on port `8001` with `apps.gateway.main:create_app`.
-- The live backend is vLLM at `http://100.106.236.88:18300/v1` (model `qwen3.8-flash-next`, client alias `qwen38-27b`). See `CLAUDE.md`, "Model routing".
+- The live backend is `http://192.168.0.152:18300/v1` (model `qwen3.8-flash-next`, client alias `qwen38-27b`). See `CLAUDE.md`, "Model routing".
 - Port `30000` belongs to another workload. Never stop or modify anything on port `30000`.
 - If source code or `.env` changed, restart the gateway before live probes.
 - Before stopping gateway processes, list candidates and match command lines.
