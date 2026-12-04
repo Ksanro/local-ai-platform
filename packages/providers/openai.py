@@ -252,6 +252,12 @@ class OpenAIProvider(Provider):
                     async for line in response.aiter_lines():
                         if not line:
                             continue
+                        if line.startswith(":"):
+                            # SSE comment (e.g. ": keep-alive" during long
+                            # prompt processing): forward as a comment so the
+                            # client connection stays alive, never as data.
+                            yield f"{line}\n\n"
+                            continue
                         data = (
                             line.removeprefix("data:").strip()
                             if line.startswith("data:")

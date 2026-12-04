@@ -605,6 +605,26 @@ class TestVLLMProviderStreaming:
         assert events[-1] == "data: [DONE]\n\n"
 
     @pytest.mark.asyncio
+    async def test_streaming_forwards_sse_comments_as_comments(
+        self,
+        mock_httpx_client: AsyncMock,
+    ) -> None:
+        """SSE comment lines (": keep-alive") stay comments, never data events."""
+        events = await self._stream_events(
+            mock_httpx_client,
+            [
+                ": keep-alive",
+                'data: {"choices":[{"delta":{"content":"Hello there"}}]}',
+                "data: [DONE]",
+            ],
+        )
+
+        assert events[0] == ": keep-alive\n\n"
+        assert not any(event.startswith("data: :") for event in events)
+        assert self._event_content(events[1]) == "Hello there"
+        assert events[-1] == "data: [DONE]\n\n"
+
+    @pytest.mark.asyncio
     async def test_streaming_strips_leading_empty_think_block_split_deltas(
         self,
         mock_httpx_client: AsyncMock,

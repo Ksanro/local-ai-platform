@@ -501,6 +501,33 @@ class TestOpenAIProviderStreaming:
         assert events[-1] == "data: [DONE]\n\n"
 
     @pytest.mark.asyncio
+    async def test_streaming_forwards_sse_comments_as_comments(
+        self,
+        mock_httpx_client: AsyncMock,
+    ) -> None:
+        """SSE comment lines (": keep-alive") stay comments, never data events.
+
+        Upstream servers send them during long prompt processing; wrapping one
+        as ``data: : keep-alive`` makes clients fail to parse it as JSON.
+        """
+        events = await self._stream_events(
+            mock_httpx_client,
+            [
+                ": keep-alive",
+                'data: {"choices":[{"delta":{"content":"Hello"}}]}',
+                ": keep-alive",
+                "data: [DONE]",
+            ],
+        )
+
+        assert events == [
+            ": keep-alive\n\n",
+            'data: {"choices": [{"delta": {"content": "Hello"}}]}\n\n',
+            ": keep-alive\n\n",
+            "data: [DONE]\n\n",
+        ]
+
+    @pytest.mark.asyncio
     async def test_streaming_forwards_payload(self, mock_httpx_client: AsyncMock) -> None:
         """Test that streaming forwards the payload correctly."""
         client_instance = mock_httpx_client

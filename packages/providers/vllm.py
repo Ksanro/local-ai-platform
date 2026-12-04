@@ -360,6 +360,11 @@ class VLLMProvider(Provider):
                 ) as response:
                     response.raise_for_status()
                     async for line in response.aiter_lines():
+                        if line.startswith(":"):
+                            # SSE comment (e.g. ": keep-alive"): forward as a
+                            # comment, never as a data event.
+                            yield f"{line}\n\n"
+                            continue
                         if line:
                             data = (
                                 line.removeprefix("data:").strip()
