@@ -1187,9 +1187,24 @@ Still open after 2026-11-14, not authorized:
   every JSONL in the repository, that is 1,001 usable measurements in one of its 86
   session logs - 963 would cap at 16,384, 637 at 131,072, all of them exact, none with an
   orphan or a protected group at or over a candidate budget - and the other 4,439 records
-  predate the knob. One file of real traffic is not the corpus a budget is chosen from,
-  so the decision stays open and the observation stays live: the knob has to be turned on
-  where the requests actually come from. No budget is selected or enabled by this.
+  predate the knob. The knob is now on where the requests actually come from, and the item
+  was re-measured against that corpus on 2026-12-05
+  (`build/history_cap_sufficiency_20261205/`, `DECISION_RULE.md` incl. *Amendment v2*):
+  2,015 usable measurements, 1,934 agent-shaped, 0 indeterminate at any candidate up to
+  131,072, the protected group charging 0 tokens on every record and no orphan anywhere.
+  Safety rule: prompt plus 8,192 output must stay 25,000 tokens below the 262,144 window
+  (at most 237,144), both at the pooled p95 projection and for the worst recorded request.
+  The largest existing candidate that passes is **98,304** (212,711 at p95, 168,717 worst);
+  131,072 fails at 265,140. `usage.prompt_tokens` is the backend's own count, so no extra
+  undercount multiplier is applied. Nothing above 131,072 is judgeable, because
+  `MAX_SHAPE_DETAIL_TOKENS` records exactly 131,072 eligible tokens. A first pass chose
+  32,768 by treating the investigating session's 120,000-token context limit as a request
+  ceiling; that was corrected after review. So this is sufficient to propose a controlled
+  experiment - cap off vs 98,304, at least 3 real Cline tasks per arm plus the two
+  history-cap probes - and not sufficient to pick a default: capping ran on none of these
+  requests, and at 98,304 a capped agent request loses a median 64 messages and 76,949
+  cap-eligible tokens. No budget is selected or enabled by this, and the observation stays
+  on.
 - Closed, and listed here only because this list used to write it as open: a message
   carrying task text and an envelope together is selected whole, markup included.
   Extraction from that shape was measured and declined at `945e2bb` (runbook, *Task

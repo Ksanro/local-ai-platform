@@ -4676,6 +4676,60 @@ What the corpus does and does not say:
   done to requests like these; they do not choose one, and they are not a
   projection of traffic this gateway has not yet seen.
 
+### Choosing a budget from recorded shapes (2026-12-05)
+
+Offline - no gateway restarted, no provider called, no cap enabled.
+`build/history_cap_sufficiency_20261205/extract.py` streams `logs/*.jsonl` (top level
+only) and reads one allowlist of keys per record, so no artifact can hold message text,
+a tool argument, an identifier or a preview; `analyze.py` applies `DECISION_RULE.md`.
+
+Scanned: 43 non-empty logs, 51,239,497 bytes, 5,827 records. 2,015 usable
+`history-shape-v2` / `measured` summaries, all in `logs/cline_sessions.jsonl`, all at
+`chars_per_token` 3.5, and `history.cap_enabled` false on every one - capping has never
+run on a measured request. 1,934 are agent-shaped (tool calls and tool results both
+present). Measured days: 11-16, 11-17, 11-22, 11-23, 12-04, 12-05.
+
+Safety rule: prompt plus 8,192 output must stay 25,000 tokens below the 262,144 window,
+so at most **237,144**, both at the pooled p95 projection (`max(B + R, k*B + R)` with
+`R = prompt_tokens - cap_eligible_tokens` at p95 47,233 and `k` = 1.60 at p95) and for
+the worst single recorded request (its own `prompt_tokens` scaled by the share of its
+estimated message mass the cap keeps).
+
+| budget | capped | unchanged | indeterminate | p95 + output | worst + output | <= 237,144 |
+|---|---|---|---|---|---|---|
+| 16,384 | 1,860 | 74 | 0 | 81,639 | 57,479 | pass |
+| 32,768 | 1,787 | 147 | 0 | 107,854 | 91,126 | pass |
+| 65,536 | 1,503 | 431 | 0 | 160,282 | 133,487 | pass |
+| 98,304 | 1,173 | 761 | 0 | 212,711 | 168,717 | pass |
+| 131,072 | 888 | 1,046 | 0 | 265,140 | 180,626 | fail |
+| 163,840 (diagnostic) | 0 | 1,298 | 636 | 317,569 | 214,591 | fail |
+| 196,608 (diagnostic) | 0 | 1,493 | 441 | 369,998 | 243,221 | fail |
+
+- `usage.prompt_tokens` is the backend's own count, which is what the window is enforced
+  against: since 2026-12-04 the largest is 262,004 against 262,144. The 213 records above
+  262,144 are all from 2026-11-16/17, on the previous server. No 1.3-1.4 undercount
+  multiplier is applied.
+- The protected group's chargeable tokens are 0 on all 1,934 records; the whole
+  uncappable message floor is 9,689, so a budget is never hollowed out by the exemption.
+- Above 131,072 the instrument runs out: the detail bound records exactly 131,072
+  eligible tokens, so the diagnostics come back `indeterminate`. Raising the bound is a
+  production change.
+- Exhaustion-scale records (>= 250,000) from 2026-12-04 carry measured shapes (252 of 898
+  at that scale overall). Without session correlation that shows the regime was observed,
+  not that the exhausted session itself was.
+- A first pass chose 32,768 by using the investigating session's 120,000-token context
+  limit as the request ceiling and re-applying 1.40 to backend counts. That was corrected
+  after review (`DECISION_RULE.md`, *Amendment v2*); v1 files are kept as `*_v1_120k.*`.
+
+Verdict: **sufficient to propose a controlled cap experiment, largest passing budget
+98,304**, not sufficient to choose a default. At 98,304 a capped agent request loses a
+median 64 messages and 76,949 cap-eligible tokens, and capping has never run on these
+requests, so the next step is the experiment in `REPORT.md`: cap off vs 98,304, at least
+3 real Cline agent tasks per arm plus `multiturn_history_cap_budget` and
+`explain_changed_files_history_cap`. Contracts verified:
+`tests/scripts/test_analyze_sessions_history_shape.py` (41 passed) and
+`tests/pipeline/test_history.py::TestCapMatchesShapeSimulation` (17 passed).
+
 ### Failure behaviour
 
 A summary that raises cannot fail a request. `_record_history_shape` catches

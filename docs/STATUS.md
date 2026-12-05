@@ -3,7 +3,26 @@
 This file is the current runtime snapshot. It intentionally describes only
 what matters for the live gateway path and calls out dormant code explicitly.
 
-Last reviewed: 2026-12-05 (No new phase, and no code change in this pass: the one open question left
+Last reviewed: 2026-12-05 (No runtime change. The open item "a history cap suited to agent
+sessions" was asked whether the recorded `history.shape` evidence is enough to pick a cap.
+Answer: **sufficient to propose a controlled cap experiment; the largest budget that passes is
+98,304 cap-eligible tokens** (16,384, 32,768 and 65,536 also pass), not sufficient to pick a
+default. Safety rule: a request must stay 25,000 tokens below the 262,144 window, prompt plus
+8,192 output, so at most 237,144 - at the pooled p95 projection and for the worst recorded
+request. At 98,304 those are 212,711 and 168,717; 131,072 fails at 265,140. `usage.prompt_tokens`
+is the backend's own count, so no extra undercount multiplier applies (since 2026-12-04 the
+largest is 262,004 against the 262,144 window). 2,015 usable `history-shape-v2` records, 1,934
+agent-shaped, read through a key allowlist so no artifact holds message text. Exhaustion-scale
+records from 2026-12-04 carry measured shapes; without session correlation that does not prove
+the exhausted session itself is among them. A first pass chose 32,768 by mistaking the
+investigating session's 120,000-token context limit for a request ceiling; it was corrected
+after review and is kept as `*_v1_120k.*`. Capping stays off and shape logging stays on; next is
+a controlled experiment, cap off vs 98,304, at least 3 real Cline tasks per arm. Evidence:
+`build/history_cap_sufficiency_20261205/` (`DECISION_RULE.md` incl. *Amendment v2*, `REPORT.md`,
+`summary.json`), `docs/live-gateway-runbook.md`, *Choosing a budget from recorded shapes
+(2026-12-05)*.)
+
+Previous review: 2026-12-05 (No new phase, and no code change in this pass: the one open question left
 by the lowercase / precomputed-symbol-data item - why the isolated scorer measured the candidate as
 faster on two short-query probes while a full `RepositoryContextStage.execute` measured those same
 probes as regressed - was measured, and it dissolved. The design and decision rule were declared in
