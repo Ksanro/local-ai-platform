@@ -23,9 +23,15 @@ if ($targets.Count -eq 0) {
     Write-Host 'No gateway process found.'
 } else {
     foreach ($p in $targets) {
+        # Ending a parent with /T also ends its children, so a later target may
+        # already be gone; skip it instead of failing.
+        if (-not (Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue)) {
+            continue
+        }
         Write-Host "Stopping PID $($p.ProcessId): $($p.Name)"
-        # /T also ends the child python process that uv started.
-        & taskkill.exe /PID $p.ProcessId /T /F 2>&1 | Out-Null
+        # Run taskkill through cmd so its stderr is not turned into a
+        # terminating PowerShell error under $ErrorActionPreference = 'Stop'.
+        & cmd.exe /c "taskkill /PID $($p.ProcessId) /T /F >nul 2>&1"
     }
 }
 
