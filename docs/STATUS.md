@@ -3,7 +3,77 @@
 This file is the current runtime snapshot. It intentionally describes only
 what matters for the live gateway path and calls out dormant code explicitly.
 
-Last reviewed: 2026-11-23 (No new phase, no gateway code change in this pass. The
+Last reviewed: 2026-12-05 (No new phase, and no code change in this pass: the one open question left
+by the lowercase / precomputed-symbol-data item - why the isolated scorer measured the candidate as
+faster on two short-query probes while a full `RepositoryContextStage.execute` measured those same
+probes as regressed - was measured, and it dissolved. The design and decision rule were declared in
+`build/scoring_lowercase_stageprobe/design.md` before any timing: four probes at 6, 7, 8 and 22
+normalised query tokens, arms swapped only by rebinding `packages.context.scoring.score_candidate_v2`
+so the scorer implementation is the only changing variable, 10 counterbalanced pairs, a
+baseline-versus-baseline band per probe for every component, plus uninstrumented, gc-disabled,
+blocked-order and isolated-pool regimes, with every component of `execute` timed by identical wrapper
+code for both arms. The hard gate held: byte-identical ranking and serialized context for all four
+probes - all 9,581 scored entries in call order, the ranked list (2,767 / 3,814 / 3,383 / 3,285
+entries), the selected package and the serialized message bytes - on every timed pair and on each
+post-regime full-trace recheck. Result: no reproducible stage-level regression on either disputed
+probe (`explain_changed_files_contextbuilder` -8.26 ms against its own 32.38 ms band, 7 of 10 pairs
+negative; `explain_changed_files_history_cap` +7.41 ms, candidate faster), and an independent
+replicate of the same regime eight minutes later returned +13.28 ms and -0.88 ms, so the short-query
+sign does not survive repetition on this server. The time is not hiding in the stage: the scorer is
+74-87% of a timed execute, and `rank - scorer`, `build - rank`, compose, serialize, observe, the delta
+helpers and the stage remainder all sit inside their own bands; garbage-collection mediation (34-36
+collections per execute, only 8 inside the scorer) and alternation interference were both measured and
+both rejected. Both halves of the old disagreement turned out to be single shots - the isolated
+best-of-N statistic flips sign when the same pool is measured by pass index in one process (19.59 us
+per candidate against 20.63 us on pass 1, and -1.245% on best-of-6 at 6 tokens), and the old
+-19.4 / -29.0 ms flags were smaller than those probes' own control bands. This server resolves a
+~280 ms short-query execute to roughly plus or minus 30 to 55 ms, and the same probe's absolute time
+drifted from 277.9 ms to 406.1 ms between phases, so the item stays open with a narrower question:
+short-query effects of this shape are under this machine's resolution, and only the long-query effect
+is measurable (+49.10 ms on the scorer against a 34.11 ms band, negative in 0 of 10 pairs, replicated
+at +69.1 ms) - which is descriptive, not a reason to adopt. Nothing implemented, no new variant, no
+query-length threshold. Offline only: no gateway request, no port 8001 or 30000 contact, no `.env`
+read, no backend call, the running gateway untouched, nothing committed; `packages.providers.*` never
+entered `sys.modules`, so the worktree's unrelated pre-existing SSE keep-alive edits stayed off the
+measured path and unmodified. Evidence: `build/scoring_lowercase_stageprobe/` (`design.md`,
+`report.md`, `state.json`, `notes.md`) and `docs/live-gateway-runbook.md`, *Stage-Level Location of
+the Lowercase Short-Query Cost (2026-12-05)*.)
+
+Previous review: 2026-12-04 (No new phase, and no code change in this pass: the roadmap's
+open lowercase / precomputed-symbol-data item was measured on the new server and declined, so
+`packages/context/scoring.py` is byte for byte what it was. The machine hosting this platform
+changed on otherwise equivalent settings and is treated as a new performance environment. Its
+clean baseline reproduces the expected output - all 27 canonical replay probes `built`, 59 of
+66 scored facts and 8 of 8 envelope facts present in the serialized context, 78,105 estimated
+tokens summed over the set, `tests/context` 473 passed in 2.37 s, `ruff check
+packages/context scripts` clean - and none of its latency figures is compared causally with
+the 2026-11-23 measurements. Candidate: the same per-call lowercase precompute the previous
+machine left unresolved (one `qualified_name.lower()`, one `module.lower()` and one lowered
+name-segment list per `score_candidate_v2` call, reused at the eight comparison sites; SHA-256
+`be5d71ccd8c17b20e427b7d8081919f7534052dbe606e4be1d8099a8eb2da3ac`), byte-identical at every
+check: 27 of 27 replay probes, all 9,581 scored entries, the ranked list, the selected
+package and the serialized provider message bytes. Paired timing against the committed
+baseline - 6 counterbalanced repetitions, rule and workload copied unchanged,
+baseline-versus-baseline control drift -0.385%, per-probe bands 21.9 to 156.5 ms - gives
+totals of per-probe medians +10.33% over all replay probes and +8.67% over scored probes,
++17.00% on the 172/177-query-token client-envelope arms, and -3.46% across the 6-9-token
+bucket with two stable regressions (`explain_changed_files_contextbuilder` -8.09%,
+`explain_changed_files_history_cap` -6.54%); only 36% of scored probes improve outside their
+own band. Under that predeclared rule this is DO NOT IMPLEMENT, and nothing was implemented.
+The obvious mechanism - the precompute is eager, so a candidate that would have matched on the
+first token pays for segments it would never lower - does not survive the scorer alone: on the
+real 9,581-candidate pool the candidate is faster on both regressed arms (6 tokens 218.96 to
+185.89 ms, 7 tokens 212.94 to 196.91 ms) with about equal allocations, so the short-query cost
+measured inside a stage execution is unexplained, and that gap is the open question rather than
+a reason to adopt. The 20-repetition escalation the previous run predeclared was not run: it
+was declared for a condition-4 shortfall only, and this run also fails the stable-regression
+condition, whose DO-NOT-IMPLEMENT branch is decisive. Offline only: no gateway request, no
+port 8001 or 30000 contact, no `.env` read, no backend call, the running gateway untouched,
+nothing committed. Evidence: `build/scoring_lowercase_newenv/` (`report.md`, `state.json`,
+`environment.md`, `mechanism.json`, `escalate.py` unused) and `docs/live-gateway-runbook.md`,
+*Per-Call Lowercase Precompute on a New Performance Environment (2026-12-04)*.)
+
+Previous review: 2026-11-23 (No new phase, no gateway code change in this pass. The
 committed scoring-loop hoist at `5c59a04` - `_boundary_phrase_forms` cached per name
 segment in `score_candidate_v2`, so it runs at most once per segment instead of once
 per query token x segment - has been smoke-validated on the live gateway. Correctness

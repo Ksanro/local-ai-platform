@@ -1235,8 +1235,61 @@ Still open, not authorized here:
   `build/scoring_loop_hoist_live/report_r2.md` (the discarded first run remains in the same
   directory as `report.md`) and `docs/live-gateway-runbook.md`, *Scoring-Loop Boundary-Form
   Hoist - Live Smoke Sample (2026-11-23)*.
-  Open, and deliberately not part of that commit: lowercase and precomputed symbol data, a
-  separate ranking-data optimization that has not been tried or measured.
+  Still open, measured and declined 2026-12-04, then investigated again 2026-12-05, with
+  nothing retained: lowercase and precomputed symbol data, the separate ranking-data
+  optimization that stayed out of `5c59a04`. It was measured
+  twice on the previous machine and never recorded here - `build/scoring_lowercase_precompute`
+  (synthetic 3/12/32/102-token arms, DO NOT IMPLEMENT) and `build/scoring_lowercase_replay`
+  (canonical replay workload, INCONCLUSIVE: +9.44% scored, 72% of scored probes outside their
+  band, no stable regression) - and once more on the new server, whose harness, rule, workload,
+  repetition count and control are copies of that replay run with only provenance strings
+  changed. The candidate is one `qualified_name.lower()`, one `module.lower()` and one lowered
+  name-segment list per `score_candidate_v2` call, reused at the eight comparison sites. Its
+  output is byte-identical (27 of 27 replay probes, all 9,581 scored entries, the ranked list,
+  the selected package, the serialized message bytes), and the paired timing is
+  +10.33% over all replay probes, +8.67% over scored probes and +17.00% on the 172/177-token
+  client-envelope arms against a control drift of -0.385% - but -3.46% across the 6-9 query
+  token bucket, with two stable regressions
+  (`explain_changed_files_contextbuilder` -8.09%, `explain_changed_files_history_cap` -6.54%),
+  and only 36% of scored probes improving outside their own band. That fails the predeclared
+  stable-regression and per-probe-coverage conditions, so it is not implemented:
+  `packages/context/scoring.py` is unchanged. The eager-on-short-queries explanation that the
+  previous study assumed is not demonstrated: with the scorer alone on the real 9,581-candidate
+  pool, the candidate is faster on both regressed arms (6 tokens 218.96 to 185.89 ms, 7 tokens
+  212.94 to 196.91 ms) at about equal allocations, so the stage-level short-query cost had no
+  established mechanism. That disagreement was measured on 2026-12-05 and it dissolved. In a
+  paired, counterbalanced re-measurement where the scorer implementation is the only changing
+  variable and every stage component around it is timed (`build/scoring_lowercase_stageprobe/`,
+  rule declared in `design.md` before any timing), neither disputed probe shows a reproducible
+  stage regression: `explain_changed_files_contextbuilder` came out at -8.26 ms against its own
+  32.38 ms baseline-versus-baseline band (7 of 10 pairs negative) and
+  `explain_changed_files_history_cap` at +7.41 ms, candidate faster, and an independent replicate
+  of the same regime eight minutes later returned +13.28 ms and -0.88 ms, so the short-query sign
+  does not survive repetition here. Nothing surrounds the scorer to blame: it is 74-87% of the
+  timed `execute`, and `rank - scorer`, `build - rank`, compose, serialize, observe, the delta
+  helpers and the stage remainder all sit inside their own bands (largest 3.6 ms, inside its own
+  33.0 ms band). Garbage-collection mediation and alternation interference were both measured and
+  both rejected (34-36 collections per execute, 8 inside the scorer; disabling gc moved the
+  6-token delta from -8.26 ms to +20.59 ms rather than removing it; blocked 4-execution order gave
+  +11.26 ms and +19.29 ms, in the candidate's favour). What produced the old disagreement is that
+  both of its halves were single shots: the isolated probe's best-of-N statistic flips sign when
+  the same pool is measured by pass index in one process (candidate 19.59 us against baseline
+  20.63 us on pass 1 at 6 tokens, and -1.245% on best-of-6 at the same count), and the stage-level
+  -19.4 ms / -29.0 ms were smaller than those probes' own control bands (32.9 / 23.1 ms there,
+  32.38 / 53.75 ms here). Output stayed byte-identical at every check, in every regime, on every
+  pair. So do not close this as "lowercase does not help", and do not treat the old flags as a
+  mechanism either: the short-query effect of this candidate is below this server's resolution
+  (roughly +/-30 to 55 ms on a ~280 ms execute, and the same probe's absolute time drifted from
+  277.9 ms to 406.1 ms between phases, its band from 32.4 ms to 129.7 ms), while its long-query
+  effect is comfortably above it (+49.10 ms on the scorer against a 34.11 ms band, negative in 0
+  of 10 pairs, reproduced at +69.1 ms). Settling any short-query crossover needs a quieter machine
+  or a repetition count priced against the measured band - not another variant, and not a
+  token-count threshold tuned to bands this wide. Evidence: `build/scoring_lowercase_stageprobe/`
+  (`design.md`, `report.md`, `state.json`, `notes.md`, `phases.jsonl`),
+  `build/scoring_lowercase_newenv/` (`report.md`, `state.json`, `environment.md`,
+  `mechanism.json`, `escalate.py` unused), and `docs/live-gateway-runbook.md`, *Stage-Level
+  Location of the Lowercase Short-Query Cost (2026-12-05)* and *Per-Call Lowercase Precompute on a
+  New Performance Environment (2026-12-04)*.
 - Closed 2026-11-22, and listed here only because this list used to write it open: the Phase G
   items above. Docstring dedup was completed on 2026-11-14, at `7068d16` - a
   docstring already inside the delivered span is not sent again - and is part of why the

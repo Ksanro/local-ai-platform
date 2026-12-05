@@ -5091,8 +5091,293 @@ to this change.
 
 **Still open, not tried here.** Lowercase and precomputed symbol data remain a separate
 possible optimization; they were not included in `5c59a04` and were not measured.
+(Superseded on 2026-12-04: that optimization has since been measured on the new server and
+declined - see *Per-Call Lowercase Precompute on a New Performance Environment (2026-12-04)*
+at the end of this file.)
 
 Evidence: `build/scoring_loop_hoist_live/` - second run (`report_r2.md`, `run_live_r2.py`,
 `requests_r2.jsonl`, `collect_r2.py`, `evidence_r2.json`, `run_r2.out`) and, kept for
 audit only, the discarded first run (`report.md`, `run_live.py`, `requests.jsonl`,
 `collect.py`, `evidence.json`).
+
+## Per-Call Lowercase Precompute on a New Performance Environment (2026-12-04)
+
+**What was measured.** The item the section above left open: lowercase and precomputed
+symbol data in repository-context ranking. The candidate is the one the previous server
+left unresolved - `build/scoring_lowercase_precompute/variant.py`,
+`lowercase_score_candidate_v2`, SHA-256
+`be5d71ccd8c17b20e427b7d8081919f7534052dbe606e4be1d8099a8eb2da3ac` - a copy of
+`packages/context/scoring.py::score_candidate_v2` that computes
+
+```
+qualified_name_lower = candidate.qualified_name.lower()
+module_lower         = module.lower()
+segments_lower       = [seg.lower() for seg in name_segments]
+```
+
+once per scorer call and reuses those three strings at the eight existing comparison sites,
+instead of re-lowering inside the query-token loops. Nothing else differs: loop order,
+short-circuits, the `5c59a04` boundary-form cache, the `other is seg` identity skip, reason
+order and every `RankingConfig` gate are unchanged, and no field is added to
+`ContextCandidate`.
+
+**This is a new performance environment.** The machine changed on otherwise equivalent
+settings (LENOVO model `82L5`, AMD Ryzen 9 5900HX, 8 cores / 16 logical processors, ~27.9
+GiB, Windows 11 Pro build 26300, CPython 3.13.14, HEAD `15b807e`; the full record, including
+free memory and the processes present at record time, is
+`build/scoring_lowercase_newenv/environment.md`). Every latency figure below is a
+within-machine comparison of two arms run in one process against one saved index. Numbers
+elsewhere in this runbook came from different hardware and are quoted only as a description
+of what that run said - never as the other side of a subtraction.
+
+**Setup.** Offline. Index reused read-only from
+`build/repository_context_profile/index_root/` (530 modules, 9,581 symbols). Workload, stage
+configuration, per-intent budgets and exclusions imported from `scripts/quality_harness` and
+`scripts/probe_replay`. Arms installed only by rebinding
+`packages.context.scoring.score_candidate_v2` in-process and restored in `finally`. The
+decision rule, the workload, the 6 repetitions and the control design are copied unchanged
+from `build/scoring_lowercase_replay`; only provenance strings differ, and no threshold was
+revisited after results were seen. The gateway already running on `127.0.0.1:8001` was
+neither restarted nor called; no port was touched; no `.env` was read; no backend was
+contacted.
+
+**Step 1, the clean baseline on the new machine.** The 27 replay probes reproduce the same
+context output the previous machine produced: all 27 `built`, 59 of 66 scored facts and 8 of
+8 envelope facts present in the serialized context, 78,105 estimated tokens summed over the
+probe set, and per-probe selected-symbol and estimated-token counts identical. Functional
+baseline in the same tree: `tests/context` 473 passed in 2.37 s, `ruff check
+packages/context scripts` clean. This establishes that the new machine reproduces the
+expected *output*; it says nothing yet about speed.
+
+**Step 2, exact equivalence before any timing claim.** 27 of 27 replay probes byte-identical
+between baseline and candidate - all 9,581 scored entries (symbol id, score, reason order),
+the ranked list, the selected package, the estimated tokens, the facts present, and the
+SHA-256 of the serialized provider message bytes - each paired with a baseline-versus-baseline
+negative control through the same comparison code. The candidate was as correct here as it
+was on the previous machine.
+
+**Steps 3 and 4, paired timing and control.** 6 counterbalanced repetitions per probe
+(repetitions 1/3/5 baseline first, 2/4/6 candidate first), equality checked inside every
+timed pair and full-trace rechecked after timing; then the same shape run again as a
+baseline-versus-baseline control. Aggregate change, computed from totals of per-probe
+medians and never from averaged ratios:
+
+| group | n | baseline ms | candidate ms | change |
+| --- | --- | --- | --- | --- |
+| all replay probes | 27 | 14,857.7 | 13,323.5 | +10.33% |
+| scored probes | 25 | 11,903.3 | 10,871.4 | +8.67% |
+| client-envelope probes (172 / 177 query tokens) | 2 | 2,954.4 | 2,452.1 | +17.00% |
+| 6-9 query tokens | 4 | 1,259.2 | 1,302.8 | **-3.46%** |
+| 10-13 query tokens | 5 | 1,859.7 | 1,760.0 | +5.36% |
+| 14+ query tokens | 18 | 11,738.8 | 10,260.7 | +12.59% |
+
+Baseline-versus-baseline aggregate drift was -0.385%. Per-probe control bands spanned 21.9
+to 156.5 ms (median 38.1 ms), which on this machine is the same order as the whole
+per-request saving below roughly twenty query tokens.
+
+**Step 5, the predeclared rule applied unchanged.** Condition 1 (exact equivalence at every
+probe, pair and recheck), 2 (at least 5% aggregate on both groups), 3 (improvement more than
+twice the absolute control drift) and 6 (not one outlier - the largest contributor,
+`multiturn_config_systems`, supplies 12.4% of the scored saving and the leave-one-out
+aggregate is +7.70%) passed. Condition 4 failed: 9 of 25 scored probes, 36%, improved outside
+their own band. Condition 5 failed: two scored probes regressed stably,
+`explain_changed_files_contextbuilder` (6 query tokens, -8.09%, median paired delta -19.4 ms,
+5 of 6 pairs slower) and `explain_changed_files_history_cap` (7 tokens, -6.54%, -29.0 ms, 5
+of 6). **Verdict: DO NOT IMPLEMENT.**
+
+**Step 6, the shape, and what it does not support.** The effect is ordered by query length:
+it pays below about nine query tokens and takes off above about thirteen. That is not a
+uniform win, and the two stable regressions sit exactly in the short arm the original
+precompute study had already flagged. For description only, the previous machine's run of
+this same candidate reported +9.44% on scored probes, no stable regression, and 72% of scored
+probes improving outside band, and was left INCONCLUSIVE on condition 4 alone; this machine
+reports a slightly larger aggregate with a much weaker per-probe signal. Those two readings
+come from different hardware and settle nothing about each other.
+
+**The obvious explanation does not survive a mechanism probe.** The natural reading is that
+the precompute is eager, so a candidate that would have matched on the first token and
+stopped now pays one lowering per name segment regardless, and that this is what costs the
+short queries. `build/scoring_lowercase_newenv/mechanism.py` scores the real candidate pool
+captured from the real requests, best of 5 timed passes over all 9,581 candidates per arm,
+and in isolation the candidate is faster on both regressed arms: 6 tokens 218.96 to 185.89 ms
+(+15.10%), 7 tokens 212.94 to 196.91 ms (+7.53%), 22 tokens 384.87 to 373.65 ms (+2.92%),
+with per-pass allocations about equal (19.2 vs 19.7 KiB). Fewer lowering calls, less time in
+the scorer, roughly the same allocations - and still a stable regression in those same probes
+when the same work is timed inside a full stage execution. The short-query cost is therefore
+**not demonstrated in the scorer**, and no mechanism is offered for it here: that is a gap in
+the understanding, not evidence in favour of the change. (The measurement this paragraph asked for
+was done on 2026-12-05 - see *Stage-Level Location of the Lowercase Short-Query Cost (2026-12-05)*
+below: the stage-level short-query cost did not reproduce, and the disagreement turned out to be
+between two single-shot measurements rather than between the stage and the scorer.)
+
+**Why the predeclared escalation was not run.** `build/scoring_lowercase_replay` predeclared
+one follow-up: 20 repetitions on exactly the probes that land inside their band, with a
+matched control on the same probes. It was declared for a condition-4 shortfall. This run
+fails condition 5 as well, and condition 5 is a DO-NOT-IMPLEMENT branch, so the escalation
+could not change the verdict - it would have bought a narrower band, not a different
+decision. The escalation harness is kept, unused, at
+`build/scoring_lowercase_newenv/escalate.py`.
+
+**One invocation belongs in the record as a mistake.** An `analysis` run was launched while
+the `controls` phase was still executing. The harness's phase-dependency guard refused it
+(`phase analysis needs earlier phases: ['controls']`) and it wrote nothing; `analysis` was
+re-run after `controls` completed. No recorded number comes from that invocation.
+
+**Not adopted, and what would be needed.** `packages/context/scoring.py` is unchanged
+(SHA-256 `df1c2abb92b9b8649645cadfef91a69d4701b27d6f05f9a9b7533d9e2010a55e`; an exact copy is
+kept at `build/scoring_lowercase_newenv/scoring_head_copy.py`). A query-length threshold that
+switches the precompute on above some token count is deliberately not offered as the fallback:
+the crossover was measured inside one machine's control bands, the mechanism behind it is
+unestablished, and a constant tuned to the machine that produced it is the failure mode this
+repository has already rejected twice. The next step is a measurement, not a variant:
+reproduce the stage-level short-query cost in a setting where the scorer is the only
+difference, and only then decide whether any ranking-data precompute is worth carrying.
+
+Evidence: `build/scoring_lowercase_newenv/` - `report.md` (rendered), `addendum.md` (what the
+renderer's fixed rejection string does not say: the aggregate improved, and it is conditions 4
+and 5 that failed), `state.json` /
+`results.json` (every recorded pair), `environment.md`, `run.py` and `report_gen.py` (the
+copied harness, provenance strings updated only), `mechanism.py` with `mechanism.json`,
+`escalate.py` (unused), `scoring_head_copy.py`, and the per-phase logs `workload`,
+`equivalence`, `timing`, `controls`, `analysis`, `finalize`, `pytest_context` (`.out` /
+`.err`); 517.4 s cumulative inside the primary harness. Two earlier studies of the same
+candidate on the previous machine - `build/scoring_lowercase_precompute` (synthetic arms,
+DO NOT IMPLEMENT) and `build/scoring_lowercase_replay` (canonical replay workload,
+INCONCLUSIVE) - had not been recorded in these documents before this pass; they are cited
+here as prior other-machine evidence and both remain unimplemented.
+
+## Stage-Level Location of the Lowercase Short-Query Cost (2026-12-05)
+
+**What this pass was for.** The section above left one thing open: a disagreement, not a ranking
+question. With the scorer alone over the real 9,581-candidate pool the per-call lowercase candidate
+was *faster* on the two short probes (6 tokens 218.96 to 185.89 ms, 7 tokens 212.94 to 196.91 ms),
+while the same two probes measured *slower* inside a full `RepositoryContextStage.execute`
+(-19.4 ms and -29.0 ms, flagged as stable regressions). This pass located where the additional
+stage-level time sits, with the scorer implementation as the only changing variable. It wrote no
+new variant, proposed no query-length threshold, and changed no production file:
+`packages/context/scoring.py` still hashes to `df1c2abb92b9b8649645cadfef91a69d4701b27d6f05f9a9b7533d9e2010a55e`.
+
+**How it was measured.** Declared in `build/scoring_lowercase_stageprobe/design.md` before any
+timing. Four probes: the two disputed ones (6 and 7 normalised query tokens), one probe from the
+same 6-9 token bucket that improved before (8 tokens, `explain_changed_files_repository_index`),
+and one long positive control (22 tokens, `multiturn_config_systems`). Baseline is
+`packages.context.scoring.score_candidate_v2` as committed; candidate is
+`build/scoring_lowercase_precompute/variant.py::lowercase_score_candidate_v2`, SHA-256
+`be5d71ccd8c17b20e427b7d8081919f7534052dbe606e4be1d8099a8eb2da3ac` before and after, loaded from
+that path and never edited. An arm is installed only by rebinding that one module attribute; the
+production call path is `RankingEngine.rank -> scoring.score_candidate -> score_candidate_v2`, and
+every phase recorded that the scorer was never called with more than two arguments. Components are
+timed by wrapping existing production callables with code identical for every arm:
+`ContextBuilder.build`, `RankingEngine.rank`, the scorer summed across its 9,581 calls,
+`ContextComposer.compose`, `_serialize`, `_observe_file_activity`, `_read_changed_signal`,
+`_extract_query`, `normalise_query_text` and the three `packages.context.delta` helpers, plus three
+derived rows (`rank - scorer`, `build - rank`, and everything in `execute` not inside a named
+component). Every execute is clocked twice, wall (`perf_counter`) and process CPU (`process_time`),
+and collection time and counts are attributed to the region they land in through `gc.callbacks`.
+Regimes: paired alternating with the component timers (`main`, 10 counterbalanced pairs),
+baseline-versus-baseline (`control`, 10 pairs), no instrumentation whatsoever (`plain`, 10 pairs),
+the cyclic collector disabled (`gcoff`, 8 pairs), counterbalanced blocks of 4 executions per arm so
+the two code paths never interleave (`blocked`), and isolated pool passes recorded by regime and by
+pass index. Each per-probe judgement is made against that probe's own baseline-versus-baseline band
+for that same component, never against an absolute threshold; the resolution gate declared before
+the run was `|d| > band` and at least 8 of 10 pairs on one side.
+
+**Hard gate first.** Byte-identical, everywhere: all 9,581 scored entries (id, score, reason names)
+in call order, the full ranked list (2,767 / 3,814 / 3,383 / 3,285 entries), the selected package,
+and the SHA-256 of the serialized provider message bytes, for all four probes, in every regime, on
+every timed pair and on the full-trace recheck after each regime. Ranking correctness was never in
+doubt; the gate is what makes the timing comparison worth reading.
+
+**The stage-level short-query regression does not reproduce.** Positive `d` means the candidate is
+faster; `band` is that probe's own baseline-versus-baseline band; the replicate is the same regime
+run again eight minutes later.
+
+| probe | tokens | B median ms | C median ms | d(execute) ms | band ms | negative pairs | plain d ms | replicate d ms | replicate band ms |
+|---|---|---|---|---|---|---|---|---|---|
+| `explain_changed_files_contextbuilder` | 6 | 277.85 | 289.72 | -8.26 | 32.38 | 7/10 | -8.87 | +13.28 | 129.66 |
+| `explain_changed_files_history_cap` | 7 | 280.10 | 278.65 | +7.41 | 53.75 | 3/10 | -6.23 | -0.88 | 137.21 |
+| `explain_changed_files_repository_index` | 8 | 298.47 | 293.16 | +26.09 | 40.99 | 3/10 | -6.92 | +32.82 | 99.91 |
+| `multiturn_config_systems` | 22 | 491.84 | 438.57 | +36.01 | 45.83 | 1/10 | +54.86 | +75.72 | 147.35 |
+
+Neither disputed probe passes the resolution gate: the 6-token probe's -8.26 ms sits inside a
+32.38 ms band, and the 7-token probe came out with the candidate *faster*. The replicate returned
++13.28 ms and -0.88 ms for the same two probes, so the sign of a short-query delta on this server
+does not survive repetition. Under the rule declared before the run, the 6-token flag is
+classified M5 - it sat inside this server's own noise - while the 7-token probe records no
+mechanism at all, so there is no stage-level cost to attribute and no mechanism is claimed
+for it.
+
+**Where the time inside an execute actually is.** The scorer is the stage: 206.2 ms of 277.9 ms at
+6 tokens, 220.3 of 280.1 at 7, 232.9 of 298.5 at 8, and 425.7 of 491.8 ms at 22 (74% to 87% of the
+timed region). Nothing around it carries an unexplained delta. `rank - scorer` (relationship pass,
+working-tree bonus, sort, filter, expansion) is 21.6 to 28.7 ms with paired deltas of -1.9 to
++3.6 ms against bands of 13.8 to 45.6 ms; `build - rank` (candidate enumeration and
+`ContextCandidate` construction) is 33.4 to 45.0 ms with deltas of -2.9 to +1.4 ms against bands of
+13.7 to 40.8 ms; `compose`, `serialize`, `observe`, `signal`, `extract`, `normalise` and the delta
+helpers are each below 0.15 ms, and the stage remainder is 0.09 ms with a band of 0.01 to 0.04 ms.
+Per-candidate cost of the scorer *inside* the stage was 21.52 us baseline against 22.04 us
+candidate at 6 tokens (d -5.73 ms, band 13.49), 22.99 against 22.43 at 7, 24.31 against 23.32 at 8,
+and 44.43 against 38.41 us at 22 tokens (d +49.10 ms, band 34.11, negative in 0 of 10 pairs, +69.1
+ms in the replicate). The only component that ever moves is the scorer; it moves in the candidate's
+favour as query length grows; between 6 and 8 query tokens its movement is inside its own band.
+
+**Two mechanisms were tested and neither is supported.** Garbage collection: 34 to 36 collections
+per execute costing 7.8 to 11.4 ms, of which only 8 land inside the scorer; `d(gc_ms)` is -2.4 to
++1.7 ms against bands of 32 to 41 ms, and re-running the pairs with the collector disabled moved the
+6-token delta from -8.26 ms to +20.59 ms instead of removing it, so the cost is not collection
+mediated. Alternation interference: in the blocked-order regime, where each arm runs four executions
+in a row, the 6-token delta is +11.26 ms and the 7-token delta +19.29 ms, both in the candidate's
+favour, so the paired alternating order is not manufacturing the short-query result either.
+
+**What actually produced the disagreement.** Two single-shot readings of the same quantity on a
+desktop that drifts. Measured in one process over the same captured pool, the isolated per-candidate
+cost at 6 tokens was 20.63 us baseline against 19.59 us candidate on the first consecutive pass,
+20.46 against 19.66 by pass 6, and 21.05 against 20.29 on pass 8; arm-by-arm interleaved passes gave
+medians of 21.0 against 20.2. The same process's *best of 6* summary - the statistic the earlier mechanism probe
+used, where it reported +15.10% - reported -1.245% at 6 tokens, -2.193% at 7, -0.725% at 8 and
++12.026% at 22. A best-of-N figure over pool passes that themselves vary by about 5% within a minute
+carries no sign information below roughly ten query tokens, and the stage-level paired figures
+(-19.4 ms and -29.0 ms) were smaller than the same probes' own control bands (32.9 ms and 23.1 ms in
+that run; 32.38 ms and 53.75 ms here). The disagreement was therefore between two measurements, not
+between the stage and the scorer: measured in one process, paired and repeated, they agree - a small
+candidate cost or saving inside the scorer's own band at 6 to 8 tokens, and a clear candidate saving
+at 22.
+
+**What this server can and cannot resolve.** The same 6-token probe measured a median execute of
+277.9 ms during the declared phases and 406.1 ms during the replicate eight minutes later, with its
+control band widening from 32.4 ms to 129.7 ms. A `RepositoryContextStage.execute` on a short query
+is resolvable here to roughly plus or minus 30 to 55 ms, two to three times the effect that was being
+investigated. Any future attempt to settle a short-query crossover needs either a quieter machine or a
+repetition count priced against that band - about 100 pairs at the observed spread to support a 10 ms
+claim. The stage is CPU-bound rather than scheduled: wall and process-CPU medians agree to within a
+few milliseconds (277.9 vs 281.3, 491.8 vs 484.4 ms) and the CPU deltas track the wall deltas, though
+`process_time` resolves to only 15.625 ms here, so its bands are 31 to 63 ms and it corroborates the
+direction rather than the size.
+
+**One invocation belongs in the record as a mistake.** The first `equivalence` run wrapped
+`RepositoryContextStage._serialize` without preserving its `@staticmethod` binding; the stage caught
+its own `TypeError` and took the empty-context path in both arms, so the comparison passed vacuously
+on two identically broken runs. It was caught from the stage's own error line, the wrapper was fixed
+to bind through `__func__`, and the phase was re-run; nothing from the discarded invocation is
+recorded. It is written down because an equivalence gate that only compares arms with each other
+cannot see a shared breakage, so this gate has to keep checking that the context was actually built.
+
+**Still open, and narrower.** Nothing is implemented: the roadmap item stays open. What changed is
+the question. It is no longer "why do the stage and the isolated scorer disagree" - measured
+properly, they do not. It is that the short-query effect of this candidate, in either direction, sits
+below this server's per-probe resolution, while its long-query effect sits comfortably above it
+(+49.10 ms on the scorer against a 34.11 ms band, negative in 0 of 10 pairs, reproduced at +69.1 ms).
+Do not close this as "lowercase does not help", and do not tune a token-count threshold to bands this
+wide.
+
+**Evidence and state.** `build/scoring_lowercase_stageprobe/`: `design.md` (the rule, written before
+timing), `probe.py` (phases `prov equiv plain main control gcoff blocked bench main_r2 control_r2
+analysis report`), `state.json` (every recorded pair and component), `provenance.json`,
+`phases.jsonl`, `report.md` (rendered), `notes.md` (what the renderer cannot state, including the
+discarded invocation), `peek.py`, and the per-phase `.out` / `.err` logs. Run window
+2026-12-04T21:53Z to 22:08Z, 443.8 s cumulative. Offline only: no gateway request, no port 8001 or
+30000 contact, no Cline hub, no vLLM call, no network, no installs, no `.env` read, no live session
+logs, no pytest, no commit, no push, running gateway untouched. `packages.providers.*` was absent
+from `sys.modules` for the whole measurement, so the pre-existing unrelated SSE keep-alive edits in
+`packages/providers/openai.py`, `packages/providers/vllm.py` and their two test files are neither on
+the measured path nor part of this work; they were left exactly as found.
