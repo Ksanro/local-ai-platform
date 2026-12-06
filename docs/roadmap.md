@@ -1174,7 +1174,8 @@ and docstrings are delivered once (that probe `2/2`, `search_delta_sentinel_valu
 
 Still open after 2026-11-14, not authorized:
 
-- A history cap suited to agent sessions (disabled in the live `.env`; see the runbook).
+- Closed 2026-12-06, adopted at 98,304 (end of this item): a history cap suited to agent
+  sessions (enabled in the live `.env` since 2026-12-05; see the runbook).
   What that decision needed - the shape of the message list the cap actually receives -
   is now recordable rather than guessed at: `APP_HISTORY_SHAPE_LOG_ENABLED` summarizes
   it into `history.shape`, off by default, deciding nothing (runbook, *History-Shape
@@ -1204,7 +1205,11 @@ Still open after 2026-11-14, not authorized:
   history-cap probes - and not sufficient to pick a default: capping ran on none of these
   requests, and at 98,304 a capped agent request loses a median 64 messages and 76,949
   cap-eligible tokens. No budget is selected or enabled by this, and the observation stays
-  on.
+  on. **Adopted 2026-12-06:** 98,304 has been live on 8001 since 2026-12-05 18:16Z, with
+  176 requests through 2026-12-06 14:46Z, history dropped on 70, 0 errors, 0 orphan tool calls or results, peak `prompt_tokens` 120,880 (129,072 with the 8,192 output reserve, under the 237,144 limit). The controlled experiment was stopped: no realistic Cline task built
+  98,304 cap-eligible tokens with the cap off (six designs, peaks 17,460 to 74,605), so the
+  quality impact is unmeasured. It is kept as a safety net and revisited only on an error or
+  orphan in a capped request (runbook, *Adopted at 98,304 (2026-12-06)*).
 - Closed, and listed here only because this list used to write it as open: a message
   carrying task text and an envelope together is selected whole, markup included.
   Extraction from that shape was measured and declined at `945e2bb` (runbook, *Task

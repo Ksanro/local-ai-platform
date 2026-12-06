@@ -4730,6 +4730,44 @@ requests, so the next step is the experiment in `REPORT.md`: cap off vs 98,304, 
 `tests/scripts/test_analyze_sessions_history_shape.py` (41 passed) and
 `tests/pipeline/test_history.py::TestCapMatchesShapeSimulation` (17 passed).
 
+### Adopted at 98,304 (2026-12-06)
+
+**Live setting:** `APP_HISTORY_CAP_ENABLED=true`, `APP_HISTORY_CAP_TOKENS=98304` on the 8001
+gateway since 2026-12-05 18:16Z, confirmed on `/debug/runtime-context`.
+
+**Operational record** (`logs/cline_sessions.jsonl`, `history.budget == 98304`): 176 requests through 2026-12-06 14:46Z, history dropped on 70, 0 errors, 0 orphan tool calls or results, peak `prompt_tokens` 120,880 (129,072 with the 8,192 output reserve, under the 237,144 limit).
+The log has no client field, so this mixes Cline with one Qwen Code session.
+
+**The controlled experiment was stopped, not run.** Phase 1 of the cap-off vs 98,304 A/B
+(`build/history_cap_ab_98304_qwen/`, local) required each agent task to pass 98,304
+cap-eligible tokens with the cap off, or the cap never acts and both arms are the same. A
+feasibility pilot on an isolated cap-off gateway ran six realistic Cline task designs:
+
+| task | peak cap-eligible |
+|---|---|
+| `agent_trace_history_cap_identity` | 17,460 |
+| `agent_diagnose_cap_pairing_invariant` | 29,713 |
+| `agent_add_history_cap_regression_test` | 70,146 |
+| `agent_add_history_cap_pairing_tests` | 62,946 |
+| `agent_verify_cap_pairing_live_gate` | 74,605 |
+| `agent_confirm_history_cap_baseline` | 31,808 |
+
+Cline trims command output (`| Select-Object -Last N`), so test and gate runs do not
+accumulate, and none of the six got there. All pilot requests were ok, with no orphans and
+no compaction drop within a task.
+
+**Why keep it.** Before the cap, the largest request on this backend was 262,004 against
+the 262,144 window. That session continued through Cline's own compaction (a single
+62,806-token message) with no context error, so Cline did not need the cap there. Since
+`6609f9c` (2026-12-05 16:40Z), `.clinerules` asks Cline to wrap up near 120,000 displayed
+tokens, which also limits how much the cap drops. The cap stays as a safety net for clients
+that do not compact for themselves (curl, scripts, other tools). The quality impact on an
+agent is unmeasured.
+
+**Revisit the budget if:** a capped request shows `status` other than `ok`,
+`history.shape.orphan_tool_calls` or `orphan_tool_results` is above 0, or a client
+without its own compaction starts reaching the window.
+
 ### Failure behaviour
 
 A summary that raises cannot fail a request. `_record_history_shape` catches

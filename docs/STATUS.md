@@ -3,7 +3,23 @@
 This file is the current runtime snapshot. It intentionally describes only
 what matters for the live gateway path and calls out dormant code explicitly.
 
-Last reviewed: 2026-12-05 (No runtime change. The open item "a history cap suited to agent
+Last reviewed: 2026-12-06 (History cap **adopted at 98,304 cap-eligible tokens** and closed as an
+open item. It has been live on the 8001 gateway since 2026-12-05 18:16Z
+(`history_cap_enabled=true`, `history_cap_tokens=98304`, confirmed on `/debug/runtime-context`).
+Operational record: 176 requests through 2026-12-06 14:46Z, history dropped on 70, 0 errors, 0 orphan tool calls or results, peak `prompt_tokens` 120,880 (129,072 with the 8,192 output reserve, under the 237,144 limit). The log cannot tell clients apart, and this includes a
+Qwen Code session. The quality question (does dropping old history hurt an agent late in a
+long task?) was **not measured, and was stopped as untestable for now**: a cap-off feasibility pilot ran six
+realistic Cline task designs and none built the history the cap acts on (peaks 17,460 to
+74,605 cap-eligible against 98,304), because Cline trims tool output itself. Caveats: since
+`6609f9c` (2026-12-05 16:40Z) `.clinerules` asks Cline to wrap up near 120,000 displayed
+tokens, which limits how much the cap can drop. Before the cap, the largest request on this
+backend was 262,004, and that session continued through Cline's own compaction with no
+context error. So the cap is kept as a safety net for clients that do not compact. Revisit
+the budget only if a capped request shows an error or an orphan, or a client starts hitting the
+window. Evidence: `build/history_cap_ab_98304_qwen/HANDOFF.md` (local), runbook *Adopted at
+98,304 (2026-12-06)*.)
+
+Previous review: 2026-12-05 (No runtime change. The open item "a history cap suited to agent
 sessions" was asked whether the recorded `history.shape` evidence is enough to pick a cap.
 Answer: **sufficient to propose a controlled cap experiment; the largest budget that passes is
 98,304 cap-eligible tokens** (16,384, 32,768 and 65,536 also pass), not sufficient to pick a
@@ -679,7 +695,8 @@ what that text is worth with the resolved model's `chars_per_token` rather than
 the global `4.0` - the same calibration repository context has used since
 2026-09-09 - so `qwen38-27b`'s `3.5` decides which messages fit the budget and
 how `history.tokens_after` is measured, while a model that overrides nothing is
-capped exactly as before. The derived budget reads that model's real window,
+capped exactly as before. Live setting since 2026-12-05: enabled at an explicit
+98,304 on the 8001 gateway (runbook, *Adopted at 98,304 (2026-12-06)*). The derived budget reads that model's real window,
 `ResolvedModel.definition.context_window`, less the generation, repository-context
 and safety reserves; `8192` stands only when neither the definition nor the resolved
 object names a usable window, where before it stood for every request because the
