@@ -4,9 +4,9 @@ Bridges the live gateway session log (`logs/sessions.jsonl`) and
 `packages.engineering_memory`'s deterministic session storage, so gateway
 requests can be persisted as plain historical records.
 
-This does **not** wire the dormant `packages.session`/`packages.controller`
-stack — records are built directly from session-log JSONL lines, not from an
-`EngineeringController` transaction.
+Records are built directly from session-log JSONL lines. This module never depended on the
+`packages.session` / `packages.controller` stack, which was retired on
+2026-12-06 (see docs/RETIRED_CODE.md).
 
 Public API
 ----------

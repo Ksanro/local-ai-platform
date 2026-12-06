@@ -10,7 +10,7 @@ Create a production-ready Python project structure with uv, ruff, mypy, pytest, 
 ### Files Created
 - Root: `README.md`, `LICENSE`, `pyproject.toml`, `.env.example`, `.gitignore`, `.editorconfig`, `.pre-commit-config.yaml`, `compose.yaml`
 - GitHub: `.github/workflows/ci.yml`
-- Packages: `packages/core/`, `packages/config/`, `packages/telemetry/` (each with `pyproject.toml` and `__init__.py`)
+- Packages: `packages/core/`, `packages/config/`, `packages/telemetry/` (each with `pyproject.toml` and `__init__.py`). `core/` and `telemetry/` were retired on 2026-12-06, see `docs/RETIRED_CODE.md`.
 - Apps: `apps/gateway/` with `pyproject.toml`, `__init__.py`, `Dockerfile`
 - Tests: `tests/__init__.py`, `tests/conftest.py`
 - Docs: `docs/index.md`

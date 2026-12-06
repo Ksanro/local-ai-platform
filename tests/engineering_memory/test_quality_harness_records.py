@@ -2,7 +2,8 @@
 
 Verifies EngineeringSessionRecord construction from quality-harness
 evaluations, and that the resulting records store/reload correctly through
-EngineeringMemory without touching packages.session or packages.controller.
+EngineeringMemory. (The packages.session / packages.controller stack this
+once had to avoid was retired on 2026-12-06; see docs/RETIRED_CODE.md.)
 """
 
 from __future__ import annotations

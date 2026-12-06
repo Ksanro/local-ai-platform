@@ -15,9 +15,10 @@ The registered stages, in execution order, are:
       → ContextPackage        (RepositoryContextStage)
       → ProviderResponse      (ProviderStage)
 
-Fields for workflow, execution, verification and evaluation reports
-exist on this class but no corresponding stage is registered in
-``apps.gateway.main``. They are unused by the live request path.
+The workflow, execution, verification and evaluation report fields are
+unused: the stages that would fill them were retired on 2026-12-06 (see
+docs/RETIRED_CODE.md). Nothing reads or writes them; removing them is a
+separate change.
 """
 
 from __future__ import annotations
@@ -48,10 +49,10 @@ class PipelineContext:
         start_time: perf_counter timestamp when the pipeline started.
         context_package: Assembled repository context from the
             RepositoryContextStage. Read-only after population.
-        workflow_plan: WorkflowPlan. UNWIRED - no WorkflowStage is registered.
-        execution_report: ExecutionReport. UNWIRED - no ExecutionStage.
-        verification_report: VerificationReport. UNWIRED.
-        evaluation_report: EvaluationReport. UNWIRED.
+        workflow_plan: Unused. Its stage (WorkflowStage) was retired.
+        execution_report: Unused. Its stage (ExecutionStage) was retired.
+        verification_report: Unused. Its stage (VerificationStage) was retired.
+        evaluation_report: Unused. Its stage (EvaluationStage) was retired.
         resolved_model: ResolvedModel set by ModelResolutionStage.
         normalized_request: NormalizedRequest — single source of truth for protocol fields.
         backend_model: Backend model identifier set by ModelResolutionStage.

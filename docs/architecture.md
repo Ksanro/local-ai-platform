@@ -6,6 +6,10 @@
 > `CLAUDE.md`, and `apps/gateway/main.py`. This document contains older
 > architectural goals and may describe dormant or future systems as if they
 > are active.
+>
+> **Retired 2026-12-06:** `packages/core/` and `packages/telemetry/`, listed
+> in older versions of this document, were removed with the rest of the
+> never-wired July 2026 agent framework. See `docs/RETIRED_CODE.md`.
 
 Version: 0.1
 Status: Draft
@@ -430,8 +434,6 @@ packages/
     serializers/                # Serialization Layer
     pipeline/                   # Request processing pipeline
     config/                     # YAML config loading
-    core/                       # Core business logic
-    telemetry/                  # Telemetry/monitoring
 
 tests/
 docs/
@@ -549,24 +551,6 @@ packages/config/
 ```
 
 Provides utilities for loading YAML configuration files from multiple search paths and resolving environment variable overrides.
-
-## Core Package
-
-```
-packages/core/
-├── __init__.py                # Core business logic
-```
-
-Holds core business logic for the platform.
-
-## Telemetry Package
-
-```
-packages/telemetry/
-├── __init__.py                # Telemetry/monitoring
-```
-
-Handles telemetry and monitoring for the platform.
 
 ---
 

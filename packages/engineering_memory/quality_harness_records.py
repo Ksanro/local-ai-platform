@@ -4,9 +4,10 @@ Bridges the activated `packages.evaluation.quality_harness_report` slice and
 `packages.engineering_memory`'s deterministic session storage, so quality
 harness / evaluation runs can be persisted as plain historical records.
 
-This does **not** wire the dormant `packages.session`/`packages.controller`
-stack — records are built directly from a `QualityHarnessReport` or
-`ComparisonReport`, not from an `EngineeringController` transaction.
+Records are built directly from a `QualityHarnessReport` or
+`ComparisonReport`. This module never depended on the
+`packages.session` / `packages.controller` stack, which was retired on
+2026-12-06 (see docs/RETIRED_CODE.md).
 
 Public API
 ----------

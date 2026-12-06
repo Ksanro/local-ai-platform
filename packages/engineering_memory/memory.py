@@ -6,20 +6,23 @@ sessions and provides deterministic query capabilities.
 Execution Flow
 --------------
 
-EngineeringController
+Quality-harness run or gateway session log
     ↓
-EngineeringSessionRecord (after Execution → Verification → Evaluation)
+EngineeringSessionRecord (built by quality_harness_records / session_log_records)
     ↓
-EngineeringMemory.store(record)
+EngineeringMemory.store(record)   (scripts/evaluate_quality_harness.py,
+                                   scripts/ingest_session_log.py)
     ↓
-Future Engineering Sessions (query memory for context)
+Later queries over past sessions
+
+The original writer, the July 2026 ``EngineeringController``, was retired
+on 2026-12-06 (see docs/RETIRED_CODE.md). This module never imported it.
 
 Architecture
 ------------
 
-Controller writes.
+Scripts write, through store() / store_if_new().
 Consumers read.
-No component writes memory except Controller.
 Memory never modifies reports.
 Memory never performs analysis.
 
@@ -144,8 +147,9 @@ class EngineeringMemory:
     def store(self, record: EngineeringSessionRecord) -> None:
         """Store a completed engineering session record.
 
-        This is the ONLY method that writes to memory. It is called by
-        the EngineeringController after a session completes.
+        This is the ONLY method that writes to memory (store_if_new()
+        delegates to it). Callers are scripts/evaluate_quality_harness.py
+        and scripts/ingest_session_log.py.
 
         Duplicate session_ids are silently ignored — the first stored
         record for a session_id is preserved.
