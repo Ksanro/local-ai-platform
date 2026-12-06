@@ -11,17 +11,6 @@ Live gateway stages registered by ``apps.gateway.main``:
   execution.
 - ``ProviderStage`` - resolves a provider and calls its ``chat()`` method.
 
-Dormant/future stages:
-
-- ``WorkflowStage`` - selects and executes a workflow, producing a
-  ``WorkflowPlan``.
-- ``ExecutionStage`` - executes a ``WorkflowPlan`` through the
-  ``ExecutionEngine``, producing an ``ExecutionReport``.
-- ``VerificationStage`` - performs self-verification after execution,
-  producing a ``VerificationReport``.
-- ``EvaluationStage`` - evaluates execution results after verification,
-  producing an ``EvaluationReport``.
-
 Live gateway execution order:
 
     Request
@@ -30,8 +19,8 @@ Live gateway execution order:
       -> RepositoryContextStage
       -> ProviderStage
 
-The dormant stages remain importable for tests and future work, but they are
-not part of the live gateway path until explicitly registered.
+The dormant workflow/execution/verification/evaluation stages were removed in
+the dormant-code retirement (see ``docs/RETIRED_CODE.md``).
 """
 
 from __future__ import annotations
@@ -47,19 +36,11 @@ _LAZY_STAGE_EXPORTS = {
         "packages.pipeline.stages.model_resolution",
         "ModelResolutionStage",
     ),
-    "WorkflowStage": ("packages.pipeline.stages.workflow_stage", "WorkflowStage"),
-    "ExecutionStage": ("packages.pipeline.stages.execution_stage", "ExecutionStage"),
-    "VerificationStage": (
-        "packages.pipeline.stages.verification_stage",
-        "VerificationStage",
-    ),
-    "EvaluationStage": ("packages.pipeline.stages.evaluation_stage", "EvaluationStage"),
 }
 
 
-# Lazy import stages that either have circular dependencies or belong to
-# dormant/future workflow stacks. Live gateway startup imports only the active
-# stages eagerly above.
+# Lazy import stages that have circular dependencies. Live gateway startup
+# imports the other active stages eagerly above.
 def __getattr__(name: str) -> object:
     """Lazy-load stage exports that are not eagerly imported."""
     export = _LAZY_STAGE_EXPORTS.get(name)
@@ -75,9 +56,4 @@ __all__ = [
     "PlanningStage",
     "ProviderStage",
     "RepositoryContextStage",
-    # Dormant/future stages
-    "WorkflowStage",
-    "ExecutionStage",
-    "VerificationStage",
-    "EvaluationStage",
 ]

@@ -10,7 +10,7 @@ Two modes, both driven by `scripts/precommit_test_gate.sh`.
 | Mode | When | Pass condition |
 |---|---|---|
 | Live-path (default) | After any change to `apps/` or live `packages/`; what the pre-commit hook runs | pytest exit 0 |
-| Full (`--full`) | When asked for the baseline, or before/after a broad change | Failure count <= 43 (Python 3.13) |
+| Full (`--full`) | When asked for the baseline, or before/after a broad change | 0 failures (Python 3.13) |
 
 ## Commands (PowerShell)
 
@@ -46,9 +46,8 @@ Use `python -m pytest`, never bare `pytest` (blocked by Windows Application Cont
 
 ## Interpreting the result
 
-- The full suite's 43 failures are expected. They are in dormant packages
-  (`autonomous` 26, `observability` 12, `integration/test_engineering_flow` 4,
-  `modification/test_engine.py` 1). They are not caused by your change.
+- The full suite has no expected failures since the 2026-12-06 dormant-code
+  retirement: any failure is real.
 - A change is clean only if the live-path gate passes and the full-suite
   count does not increase. Report before and after counts when you ran both.
 - If the live-path gate fails, report the failing test names and the

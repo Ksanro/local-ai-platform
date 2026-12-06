@@ -1,1 +1,0 @@
-"""Tests for the refactoring advisor package."""

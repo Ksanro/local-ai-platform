@@ -3,7 +3,19 @@
 This file is the current runtime snapshot. It intentionally describes only
 what matters for the live gateway path and calls out dormant code explicitly.
 
-Last reviewed: 2026-12-06 (History cap **adopted at 98,304 cap-eligible tokens** and closed as an
+Last reviewed: 2026-12-06 (Dormant-code retirement, no runtime change. The July 2026
+agent framework, never wired into the gateway, was removed in one commit: `advisors`,
+`architecture`, `autonomous`, `benchmark`, `bootstrap`, `capabilities`, `controller`, `core`,
+`execution`, `modification`, `patches`, `platform`, `session`, `tasks`, `telemetry`,
+`verification`, `workflows`, the four unregistered pipeline stages, `repository.dependencies` /
+`diagnostics` / `impact`, the evaluator and telemetry modules of `evaluation` / `observability`,
+and two orphaned `context` modules: about 37,700 package, 53,700 test and 10,300 doc lines.
+What stays was found by an import graph from `apps/` and `scripts/`. Full suite: **43 failed,
+5,620 passed, 3 skipped before; 0 failed, 2,762 passed, 3 skipped after** (the 43 were all in
+removed code). Live gate 2,722 passed. Repo-wide ruff 211 to 30. See `docs/RETIRED_CODE.md`
+for the commit and how to read or restore the old code.)
+
+Previous review: 2026-12-06 (History cap **adopted at 98,304 cap-eligible tokens** and closed as an
 open item. It has been live on the 8001 gateway since 2026-12-05 18:16Z
 (`history_cap_enabled=true`, `history_cap_tokens=98304`, confirmed on `/debug/runtime-context`).
 Operational record: 176 requests through 2026-12-06 14:46Z, history dropped on 70, 0 errors, 0 orphan tool calls or results, peak `prompt_tokens` 120,880 (129,072 with the 8,192 output reserve, under the 237,144 limit). The log cannot tell clients apart, and this includes a

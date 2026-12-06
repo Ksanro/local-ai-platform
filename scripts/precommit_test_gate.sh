@@ -5,9 +5,10 @@
 # Default mode: run the live-path test set and block the commit on pytest's
 # exit code. No failure-count parsing.
 #
-# --full mode: run the full suite and allow the known dormant-package
-# failure baseline (43 failures on Python 3.13). Exit 1 if the count
-# exceeds the baseline or if the run cannot be interpreted safely.
+# --full mode: run the full suite against the failure baseline (0 on
+# Python 3.13 since the 2026-12-06 dormant-code retirement; it was 43, all
+# in removed packages). Exit 1 if the count exceeds the baseline or if the
+# run cannot be interpreted safely.
 #
 # See TESTING.md "Pre-commit hook" and CLAUDE.md "Test baseline".
 
@@ -16,7 +17,7 @@ set -u
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
 
-baseline=43
+baseline=0
 
 if [ -n "${1:-}" ]; then
   if [ "$1" != "--full" ]; then
@@ -82,7 +83,7 @@ if [ "$code" -ne 1 ]; then
 fi
 
 # Exit 1 means test failures: parse only the final pytest summary line, e.g.
-# "43 failed, 2275 passed in 45.12s".
+# "2 failed, 2760 passed in 45.12s".
 summary=$(printf '%s\n' "$output" | grep -E '^[0-9]+ (failed|passed).* in [0-9.]+s' | tail -n 1)
 if [ -z "$summary" ]; then
   echo "pre-commit: full suite FAILED (pytest exit 1 but no parseable summary line; not safe to interpret)."

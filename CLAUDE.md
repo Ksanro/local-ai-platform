@@ -39,53 +39,40 @@ focused tests.
 
 ## What does NOT run
 
-These packages have **zero references** from `apps/`. The gateway pipeline registers only
-`ModelResolutionStage`, `PlanningStage`, `RepositoryContextStage` and `ProviderStage`, so
-nothing here is reachable from a request. The references that do exist inside
-`packages/pipeline` sit in four stage modules no app registers (`stages/workflow_stage.py`,
-`stages/evaluation_stage.py`, `stages/execution_stage.py`, `stages/verification_stage.py`),
-which are dormant in the same sense `workflow_stage.py` is excluded from the mypy gate:
+**Almost nothing, since 2026-12-06.** The July 2026 agent framework (controller, autonomous
+loop, workflows, tasks, capabilities, execution, verification, patches, modification, session,
+bootstrap, platform, advisors, architecture, benchmark, plus the dormant pipeline stages and
+the telemetry/evaluator modules) was never wired into the gateway and was removed in one
+commit. **See `docs/RETIRED_CODE.md`** for the commit, what was removed and kept, and how
+to read or restore the old code with `git show` / `git checkout`. Do not recreate any of it
+without a concrete need: docs or memories that mention those packages describe code that
+no longer exists.
 
-`capabilities`, `tasks`, `workflows`, `advisors`, `autonomous`, `verification`, `patches`,
-`modification`, `session`, `bootstrap`, `controller`, `evaluation`, `platform`, `execution`,
-`architecture`, `benchmark`
+What remains outside the request path is small and known:
 
-That is roughly 25,800 lines (25,769 exactly), recounted 2026-10-25 with
-`Get-ChildItem -Recurse -Include *.py` plus `Measure-Object -Line` over the sixteen
-directories named above. **Do not extend them, and do not
-assume documentation describing them reflects running behaviour.** See
-`docs/engineering-controller-flow.mmd`, which is labelled unwired.
-
-`observability` was removed from that list because it is no longer true of it:
-`apps/gateway/api/runtime_context.py` imports `packages.observability.quality_history` and
-`packages.observability.session_log_history`, and `create_app()` mounts that router, so
-`GET /debug/runtime-context` executes real code in that package. Only those two modules
-(362 lines of the package's 2,024) are reachable, they are reachable only from that read-only
-debug endpoint and not from the request path, and nothing in `apps/` or any pipeline stage imports
-the rest — `packages/bootstrap` and `packages/controller` reference `packages.observability` too,
-but both are themselves dormant, so those references wake nothing up. Treat the remainder of
-`packages/observability` as unreachable by the same rule.
+- `packages.observability.quality_history` and `session_log_history` run only from the
+  read-only `GET /debug/runtime-context` endpoint and their scripts.
+- `packages.evaluation` and `packages.engineering_memory` run from scripts
+  (`scripts/evaluate_quality_harness.py`, `scripts/quality_history.py`,
+  `scripts/session_log_history.py`).
+- `PipelineContext` still carries the unused `workflow_plan`, `execution_report`,
+  `verification_report` and `evaluation_report` fields.
 
 If you are about to create a new directory under `packages/`, stop — that is almost certainly wrong.
 
 ## Test baseline
 
-`pytest -q` currently reports **43 failures** on Python 3.13 (49 on 3.12 — six immutability tests
-depend on a CPython fix for `@dataclass(frozen=True, slots=True)`).
+`pytest -q` currently reports **0 failures** on Python 3.13: 2,762 passed, 3 skipped
+(2026-12-06, after the dormant-code retirement). The old 43-failure baseline lived entirely
+in the removed packages. Python 3.12 has not been re-measured since then.
 
-**43 failures is the expected baseline, not breakage.** They live in `autonomous` (26),
-`observability` (12), `integration/test_engineering_flow` (4), and
-`modification/test_engine.py::TestInvalidPatchSet::test_nonexistent_workspace_raises` (1) — all
-unreachable code. The `modification` failure is a pre-existing Windows-path issue
-(`pytest.raises(FileNotFoundError)` does not raise), independent of the frozen-dataclass/3.12 issue.
-
-A change is only clean if the count does not increase. Report the before and after number.
+A change is only clean if the full suite stays at 0 failures. Report the before and after counts.
 
 The local pre-commit hook (`.git/hooks/pre-commit`, machine-local) blocks on any **live-path**
 test failure: it runs `scripts/precommit_test_gate.sh`, which executes the live-path test set and
-uses pytest's exit code (no count parsing). The full-suite baseline above is the opt-in check:
-`bash scripts/precommit_test_gate.sh --full` (blocks only if the count exceeds the baseline, and
-if the run cannot be interpreted safely).
+uses pytest's exit code (no count parsing). The full suite is the opt-in check:
+`bash scripts/precommit_test_gate.sh --full` (blocks on any failure, and if the run cannot be
+interpreted safely).
 
 ## Gate commands
 
@@ -105,19 +92,18 @@ bare `bash` resolves to the WSL stub, which has no distro installed:
 Other checks:
 
 ```
-uv run python -m pytest -q              # full suite (43-failure baseline on 3.13, see above)
+uv run python -m pytest -q              # full suite (0 failures expected, see above)
 uv run python -m ruff check <paths you changed>
 uv run python -m mypy packages/providers packages/pipeline apps/gateway
 ```
 
-The mypy gate excludes the dormant `packages/pipeline/stages/workflow_stage.py`
-module via a pyproject override; CI's mypy step uses the same live-path scope.
+CI's mypy step uses the same live-path scope.
 
 Use `python -m` — the bare `pytest`/`ruff` shims are blocked by Windows Application Control on the
 primary dev machine.
 
-Repo-wide ruff currently reports ~211 pre-existing errors, mostly missing trailing newlines and
-unused imports in unreachable packages. Scope ruff to the files you touched.
+Repo-wide ruff currently reports 30 pre-existing errors (mostly missing trailing newlines and
+unsorted imports). Scope ruff to the files you touched.
 
 ## Configuration — two systems, easy to confuse
 

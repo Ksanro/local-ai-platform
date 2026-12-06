@@ -350,7 +350,7 @@ CLINE_TASK_TEXT: str = (
     "Accept only if it prints OK (no probe lost a fact), total >= 56/66, and this\n"
     "probe has >= 1 fact present. Paste the full --compare output.\n"
     "\n"
-    "Gates: live gate green, --full at 43 failures, ruff on changed files, mypy\n"
+    "Gates: live gate green, --full at 0 failures, ruff on changed files, mypy\n"
     "live-path scope. Paste real output.\n"
     "\n"
     "Then stop. Do not run the live harness and do not edit STATUS.md, roadmap.md or\n"

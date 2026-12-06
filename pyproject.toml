@@ -61,17 +61,6 @@ ignore_errors = true
 module = "starlette.*"
 ignore_errors = true
 
-[[tool.mypy.overrides]]
-# Dormant stage of the deferred workflow/execution/verification/evaluation
-# runtime; not registered in apps/gateway/main.py. Excluded from the
-# live-path mypy gate, like packages.workflows.* below.
-module = "packages.pipeline.stages.workflow_stage"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "packages.workflows.*"
-ignore_errors = true
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "apps", "packages"]

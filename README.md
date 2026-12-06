@@ -24,9 +24,12 @@ FastAPI /v1/chat/completions
   -> OpenAI-compatible backend (vLLM)
 ```
 
-Large parts of `packages/` are future scaffolding and are not reachable
-from the gateway. Treat `CLAUDE.md` as the operational source of truth for
-what runs and what is dormant.
+> **Note:** the July 2026 agent framework (controller, autonomous loop,
+> workflows, capabilities and related scaffolding, never wired into the
+> gateway) was removed on 2026-12-06. To see or restore the old code, read
+> [`docs/RETIRED_CODE.md`](docs/RETIRED_CODE.md): it names the commit.
+
+Treat `CLAUDE.md` as the operational source of truth for what runs.
 
 ## Core Features
 
@@ -246,10 +249,8 @@ Use focused gates for live-path work:
 ```
 
 The local pre-commit hook enforces the live-path pytest gate
-(`scripts/precommit_test_gate.sh`). The full repository still contains
-dormant packages with known failures and lint debt, so a green full-repo
-run is not the definition of live-path correctness. The full-suite
-baseline is opt-in and documented in `TESTING.md` ("Pre-commit hook").
+(`scripts/precommit_test_gate.sh`). The full suite (0 failures expected) is
+the opt-in check, documented in `TESTING.md` ("Pre-commit hook").
 
 ## Documentation
 
@@ -257,7 +258,8 @@ baseline is opt-in and documented in `TESTING.md` ("Pre-commit hook").
 - `TESTING.md` - live measurement and A/B testing protocol
 - `docs/STATUS.md` - current runtime status snapshot
 - `docs/roadmap.md` - current goals and deferred work
-- `docs/index.md` - documentation map, including dormant/future docs
+- `docs/index.md` - documentation map
+- `docs/RETIRED_CODE.md` - the removed agent framework and how to see it in git history
 
 ## License
 

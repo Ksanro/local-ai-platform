@@ -10,7 +10,7 @@ documents. When files disagree, prefer the runtime docs below.
 - [TESTING](../TESTING.md) - live measurement and test protocol
 - [Current Status](STATUS.md) - current live gateway snapshot
 - [Roadmap](roadmap.md) - current goals and deferred work
-- [Dormant Code Backlog](dormant-code-backlog.md) - inventory and activation order
+- [Retired Code](RETIRED_CODE.md) - the July 2026 agent framework, removed 2026-12-06, and how to see it
 - [Execution Flow](execution-flow.mmd) - live gateway pipeline diagram
 
 ## Live Gateway Internals
@@ -27,38 +27,14 @@ Some may still contain older wording, but the components are reachable.
 - [Symbol Graph](symbol-graph.md)
 - [Relationship Ranking](relationship-ranking.md)
 - [Relationship Extraction](relationship-extraction.md)
-- [Repository Diagnostics](repository-diagnostics.md)
-- [Workspace Dependency Graph](workspace-dependency-graph.md)
-- [Change Impact](change-impact.md)
 
 ## Dormant Or Future Architecture Docs
 
-These documents describe scaffolding or future architecture that is not wired
-into the live gateway path. They are useful background, not runtime truth.
+These documents describe design ideas that are not wired into the live gateway
+path. They are useful background, not runtime truth. The docs for the July 2026
+agent framework were removed with its code (see [Retired Code](RETIRED_CODE.md)).
 
 - [Architecture](architecture.md)
-- [Capabilities](capabilities.md)
-- [Tasks](tasks.md)
-- [Workflows](workflows.md)
-- [Controller](controller.md)
-- [Engineering Controller v2](engineering-controller-v2.md)
-- [Engineering Controller Flow](engineering-controller-flow.mmd)
-- [Engineering Session](engineering-session.md)
-- [Autonomous Engineering](autonomous-engineering.md)
-- [Execution Engine](execution-engine.md)
-- [Execution Planner](execution-planner.md)
-- [Self Verification](self-verification.md)
-- [Evaluation Framework](evaluation-framework.md)
-- [Code Modification Engine](code-modification-engine.md)
-- [Patch Generator](patch-generator.md)
-- [Observability](observability.md)
-- [Bootstrap](bootstrap.md)
-- [Platform Validation](platform-validation.md)
-- [Benchmark Framework](benchmark-framework.md)
-- [Refactoring Advisor](advisors-refactoring.md)
-- [Architecture Review](architecture-review.md)
-- [Bug Investigation](bug-investigation.md)
-- [Pull Request Review](pull-request-review.md)
 - [Planning v2](planning-v2.md)
 - [Ranking v2](ranking-v2.md)
 

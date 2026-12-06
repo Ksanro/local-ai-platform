@@ -112,17 +112,14 @@ delegates to the tracked `scripts/precommit_test_gate.sh`:
   three activated `tests/observability` quality files). The commit is
   blocked on pytest's exit code - any live-path failure blocks. No
   failure-count parsing.
-- **Full-suite baseline (opt-in):** the known dormant-package failures are
-  not paid for on every commit. Check them explicitly with the `--full`
-  forms below. Baseline: **43 failures on Python 3.13** (49 on Python 3.12
-  - six immutability tests depend on a CPython fix for
-  `@dataclass(frozen=True, slots=True)`). `--full` blocks only when the
-  count exceeds the baseline, and also fails when the run cannot be
-  interpreted safely (collection/internal errors).
+- **Full-suite baseline (opt-in):** check the whole suite explicitly with
+  the `--full` forms below. Baseline: **0 failures on Python 3.13** (2,762
+  passed, 3 skipped on 2026-12-06). `--full` blocks when any test fails,
+  and also fails when the run cannot be interpreted safely
+  (collection/internal errors).
 
-The known failures are all in dormant packages: `autonomous` (26), dormant
-`observability` telemetry (12), `integration/test_engineering_flow` (4),
-and `modification/test_engine.py::TestInvalidPatchSet::test_nonexistent_workspace_raises` (1).
+The old 43-failure baseline lived entirely in dormant packages that were
+removed on 2026-12-06 (`docs/RETIRED_CODE.md`).
 Do not reduce the count with xfail/skip; see `CLAUDE.md` "Test baseline".
 
 Run the gate manually from the repo root. From Git Bash:

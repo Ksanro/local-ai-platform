@@ -1367,34 +1367,20 @@ Dormant packages, true tokenizers, vector search,
 GitHub integration, Git snapshot persistence and autonomous execution stay deferred,
 as recorded there and below.
 
-### 1. Dormant-Code Inventory And Activation — first candidates DONE
+### 1. Dormant-Code Inventory And Activation — CLOSED: retired 2026-12-06
 
-Use the dormant packages as a backlog, not as assumed runtime behavior. For
-each candidate, decide whether it should be wired into the live gateway,
-adapted as a script/tool, or left dormant. See
-`docs/dormant-code-backlog.md` for the activated slices and what remains
-dormant in each package.
-
-First candidates, all activated as narrow, script-reachable slices:
+The first candidates were activated as narrow, script-reachable slices and are kept:
 
 - `packages.evaluation` - `quality_harness_report.py` scores quality-harness runs
 - `packages.engineering_memory` - `quality_harness_records.py` persists deterministic run summaries
 - `packages.observability` - `quality_history.py` reuses the persisted records for trend summaries
 
-Remaining dormant packages stay on hold per `docs/dormant-code-backlog.md`'s
-"Hold For Later" list until there is a concrete product need.
-
-Completed prototype work, deliberately not activated (2026-09-19):
-`packages.capabilities` - the Capability Framework v1 is finished as dormant
-context-assembly code. Nine capabilities exist (Explain, Debug, Refactor,
-Implement Feature, Generate Tests, Review, Architecture Review, Bug
-Investigation, and the non-`Capability`-ABC Pull Request Review), covered by 691
-passing focused tests in `tests/capabilities`. None of them is registered by
-default, reachable from the gateway path, or performs provider execution, so this
-closes the framework's own inventory item only. It does not promote controller,
-tasks, workflows, execution, verification, autonomous operation, or gateway
-capability routing, and it does not displace the measured latency/retrieval work
-in sections 2 and 3.
+Everything else in the July 2026 agent framework (controller, autonomous, workflows, tasks,
+capabilities, execution, verification, patches, modification, session, bootstrap, platform,
+advisors, architecture, benchmark, the dormant pipeline stages and repository analysers) was
+**removed on 2026-12-06** instead of kept on hold: the project's direction is the gateway
+under existing agents, not an in-house agent. See `docs/RETIRED_CODE.md` for the commit and
+how to read or restore it.
 
 ### 2. Quality Harness Expansion
 
@@ -1548,8 +1534,8 @@ problem - see "Token-estimate investigation, 2026-08-10" in
 Both slices share the same `memory_v1.json` storage file, distinguished by
 `workflow_name` ("quality_harness" vs "gateway_session").
 
-Remaining dormant: controller/execution/verification wiring, semantic memory,
-packages.session/packages.controller integration.
+The controller/session integration it once anticipated was retired with that code
+(`docs/RETIRED_CODE.md`); semantic memory stays deferred.
 
 ### Git Integration - slices 1 and 2 DONE (slice 2 is live but opt-in)
 
@@ -1825,12 +1811,10 @@ records.
 
 - DSPARK adapter
 - DFlash adapter
-- autonomous engineering loop
-- controller/execution/verification/evaluation runtime
 - agent orchestration
-- gateway capability routing (the dormant `packages.capabilities` prototype is
-  complete; wiring a capability into the live path stays deferred until the
-  activation prerequisites in `docs/dormant-code-backlog.md` are met)
+- an in-house agent (autonomous loop, controller, execution/verification runtime,
+  capability routing): retired with its July 2026 scaffolding on 2026-12-06
+  (`docs/RETIRED_CODE.md`); not planned
 - semantic/vector search
 
 These may become valuable, but they should not pull focus from the proven live
