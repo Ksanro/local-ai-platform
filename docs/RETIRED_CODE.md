@@ -3,7 +3,7 @@
 On 2026-12-06 the dormant "build our own coding agent" code was removed in one
 commit:
 
-**Retirement commit: `RETIREMENT_COMMIT`.** The last commit that still has
+**Retirement commit: `129cc58`.** The last commit that still has
 all of it is its parent, **`542efa6`**: everything removed is intact there.
 
 ## How to see or restore the old code
@@ -11,8 +11,8 @@ all of it is its parent, **`542efa6`**: everything removed is intact there.
 ```bash
 git show 542efa6:packages/controller/controller.py   # read one file as it was
 git checkout 542efa6 -- packages/autonomous          # restore one package into the tree
-git revert RETIREMENT_COMMIT                          # undo the whole retirement
-git log --diff-filter=D --name-only -1 RETIREMENT_COMMIT   # list every removed file
+git revert 129cc58                          # undo the whole retirement
+git log --diff-filter=D --name-only -1 129cc58   # list every removed file
 ```
 
 ## Why it was removed
