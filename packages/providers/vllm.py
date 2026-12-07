@@ -358,7 +358,16 @@ class VLLMProvider(Provider):
                     "/chat/completions",
                     json=kwargs,
                 ) as response:
-                    response.raise_for_status()
+                    try:
+                        response.raise_for_status()
+                    except httpx.HTTPStatusError:
+                        # A streamed body is unread until asked for: read it while the
+                        # stream is still open, or the handler's ``exc.response.text``
+                        # raises ResponseNotRead, the error event is never sent, and the
+                        # client gets an empty HTTP 200 stream instead of the backend's
+                        # message (seen 2026-12-07 on a rejected request).
+                        await response.aread()
+                        raise
                     async for line in response.aiter_lines():
                         if line.startswith(":"):
                             # SSE comment (e.g. ": keep-alive"): forward as a

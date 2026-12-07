@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import sys
+from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -647,3 +649,54 @@ class TestOpenAIProviderConfig:
             assert provider._config["base_url"] == "http://localhost:8000/v1"
             assert provider._config["api_key"] == "empty"
             assert provider._config["timeout"] == 60.0
+
+
+# --- A rejected stream carries the backend's own message (2026-12-07) ---
+# The mocks above stub ``response.text`` as a plain attribute, which hid this:
+# a real streamed httpx response is unread when raise_for_status() fires, so
+# reading ``.text`` in the handler raised ResponseNotRead and the client got an
+# empty HTTP 200 stream.  These hand the provider a real, unread httpx.Response.
+
+_REJECTION = {"error": {"message": "max_tokens must be positive", "code": 400}}
+
+
+class _UnreadBody(httpx.AsyncByteStream):
+    """An async body that stays unread until someone reads it, like a real stream."""
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield json.dumps(_REJECTION).encode()
+
+
+class _RejectingClient:
+    """Stands in for httpx.AsyncClient.stream() (the suite blocks real sends) and
+    yields a real httpx.Response whose body has not been read."""
+
+    @contextlib.asynccontextmanager
+    async def stream(self, method: str, url: str, **kwargs: Any) -> AsyncIterator[httpx.Response]:
+        yield httpx.Response(
+            400,
+            stream=_UnreadBody(),
+            request=httpx.Request(method, "http://backend.test/v1" + url),
+        )
+
+
+def _rejecting_client() -> Any:
+    return _RejectingClient()
+
+
+@pytest.mark.asyncio
+async def test_rejected_stream_yields_error_event_with_backend_message() -> None:
+    from packages.providers.openai import OpenAIProvider
+
+    provider = OpenAIProvider(base_url="http://backend.test/v1", api_key="x", timeout=5.0)
+    result = await provider._stream_chat(
+        _rejecting_client(),
+        {"model": "m", "messages": [{"role": "user", "content": "Hi"}], "stream": True},
+    )
+    events = [event async for event in result["generator"]()]
+
+    assert len(events) == 1
+    payload = json.loads(events[0].removeprefix("data: ").strip())
+    assert payload["error"]["type"] == "http_error"
+    assert payload["error"]["code"] == 400
+    assert "max_tokens must be positive" in payload["error"]["message"]
