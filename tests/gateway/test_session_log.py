@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from apps.gateway.api.chat import _surface_session_metadata, _wrap_stream_duration
 from apps.gateway.core.config import Settings
 from apps.gateway.session_log import SessionLogger, SessionLoggerMiddleware
+from packages.pipeline.response import PipelineResponse
+from packages.pipeline.result import PipelineStageResult
+from packages.providers.models import ModelDefinition, ResolvedModel
 
 
 def _make_settings(
@@ -386,7 +391,15 @@ def test_streaming_null_usage(tmp_path: Path) -> None:
     assert record["usage"]["completion_tokens"] is None
 
 
-def _record_for_body(tmp_path: Path, body: bytes, *, stream: bool) -> list[dict[str, Any]]:
+def _record_for_body(
+    tmp_path: Path,
+    body: bytes,
+    *,
+    stream: bool,
+    scope_extra: dict[str, Any] | None = None,
+    headers: list[tuple[bytes, bytes]] | None = None,
+    status: int = 200,
+) -> list[dict[str, Any]]:
     """Run the middleware over one response body and return the records written."""
     log_file = tmp_path / "sessions.jsonl"
 
@@ -397,13 +410,14 @@ def _record_for_body(tmp_path: Path, body: bytes, *, stream: bool) -> list[dict[
         return None
 
     async def inner_app(scope: dict[str, Any], receive: Any, send: Any) -> None:
-        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.start", "status": status, "headers": []})
         await send({"type": "http.response.body", "body": body})
 
     scope = {
         "type": "http",
         "path": "/v1/chat/completions",
         "request_id": "test-req-null-usage",
+        "headers": headers if headers is not None else [],
         "request_data": {
             "model": "qwen36",
             "stream": stream,
@@ -412,6 +426,7 @@ def _record_for_body(tmp_path: Path, body: bytes, *, stream: bool) -> list[dict[
         "session_intent": "DEFAULT",
         "session_context_status": "disabled",
     }
+    scope.update(scope_extra or {})
     with patch("apps.gateway.session_log.get_settings") as mock_settings:
         mock_settings.return_value = _make_settings(enabled=True, path=str(log_file))
         asyncio.run(SessionLoggerMiddleware(inner_app)(scope, mock_receive, mock_send))
@@ -731,3 +746,408 @@ def test_analyzer_output_format(capsys: pytest.CaptureFixture[str]) -> None:
     assert "5 SLOWEST REQUESTS" in output
     assert "ERROR REQUESTS" in output
     assert "END OF REPORT" in output
+
+
+# ---------------------------------------------------------------------------
+# Model identity, client identity and stream outcome
+# ---------------------------------------------------------------------------
+
+#: The client-facing alias, which stays stable while the served checkpoint moves.
+ALIAS = "qwen38-27b"
+#: The name actually served behind that alias, which is what ``backend_model``
+#: exists to record and ``model`` cannot.
+SERVED = "qwen3.8-flash-next"
+
+
+class _FakeRequest:
+    """The slice of a request the endpoint's surfacing helpers read."""
+
+    def __init__(self, scope: dict[str, Any]) -> None:
+        """Hold a mutable scope and no headers."""
+        self.scope = scope
+        self.headers: dict[str, str] = {}
+
+
+def _resolved(backend_model: str | None = SERVED) -> ResolvedModel:
+    """A resolution result in the live routing shape: an alias mapped elsewhere."""
+    return ResolvedModel(
+        definition=ModelDefinition(
+            model=ALIAS,
+            backend_model=backend_model,
+            provider="openai",
+            base_url="http://192.168.0.152:18300/v1",
+            context_window=262144,
+        ),
+        provider=object(),  # type: ignore[arg-type]
+    )
+
+
+def _surfaced(stage_results: dict[str, PipelineStageResult]) -> dict[str, Any]:
+    """Run the endpoint's surfacing helper over stage results, return the scope."""
+    scope: dict[str, Any] = {"type": "http", "request_id": "identity-req-1"}
+    response = PipelineResponse(data={"choices": []}, stage_results=stage_results)
+    _surface_session_metadata(_FakeRequest(scope), AsyncMock(), response)  # type: ignore[arg-type]
+    return scope
+
+
+def test_backend_model_is_the_resolved_name_not_the_client_alias() -> None:
+    """Where ``models_config`` maps the alias to another served name, the scope key
+    must carry that name.
+
+    The provider stage hands back the backend's response body and never a
+    ``backend_model`` key, so the older read left the key unset and the logger fell
+    back to the alias - recording the name the field exists to distinguish.  The
+    resolution stage's data is the ``ResolvedModel``, which is where the read now
+    comes from.
+    """
+    scope = _surfaced(
+        {
+            "model_resolution": PipelineStageResult(
+                stage_name="model_resolution", success=True, data=_resolved()
+            ),
+            "provider": PipelineStageResult(
+                stage_name="provider",
+                success=True,
+                data={"choices": [{"message": {"content": "ok"}}]},
+            ),
+        }
+    )
+
+    assert scope["session_backend_model"] == SERVED
+    assert scope["session_backend_model"] != ALIAS
+    assert scope["session_provider"] == "openai"
+    assert scope["session_context_window"] == 262144
+
+
+def test_an_unmapped_definition_falls_back_to_its_own_model_name() -> None:
+    """``backend_model`` omitted means ``model`` is sent upstream, and the record
+    says the same thing the stage stores on ``context.backend_model``."""
+    scope = _surfaced(
+        {
+            "model_resolution": PipelineStageResult(
+                stage_name="model_resolution", success=True, data=_resolved(None)
+            ),
+        }
+    )
+
+    assert scope["session_backend_model"] == ALIAS
+    assert scope["session_provider"] == "openai"
+
+
+def test_a_failed_model_resolution_records_no_identity_it_does_not_have() -> None:
+    """A stage that failed has no definition to read, so provider and window are
+    stated null rather than guessed from the request."""
+    scope = _surfaced(
+        {
+            "model_resolution": PipelineStageResult(
+                stage_name="model_resolution",
+                success=False,
+                error="Unknown model: nope",
+            ),
+        }
+    )
+
+    assert scope["session_provider"] is None
+    assert scope["session_context_window"] is None
+    assert "session_backend_model" not in scope
+
+
+def test_record_carries_the_resolved_identity(tmp_path: Path) -> None:
+    """The three keys reach the line as top-level fields beside ``model``."""
+    records = _record_for_body(
+        tmp_path,
+        b'{"choices":[{"message":{"role":"assistant","content":"ok"}}]}',
+        stream=False,
+        scope_extra={
+            "session_backend_model": SERVED,
+            "session_provider": "openai",
+            "session_context_window": 262144,
+        },
+    )
+
+    assert len(records) == 1
+    assert records[0]["model"] == "qwen36"
+    assert records[0]["backend_model"] == SERVED
+    assert records[0]["provider"] == "openai"
+    assert records[0]["context_window"] == 262144
+
+
+def test_record_states_null_identity_when_nothing_resolved(tmp_path: Path) -> None:
+    """The older alias fallback for ``backend_model`` is kept, and the two new
+    fields - which have no alias to fall back to - are null."""
+    records = _record_for_body(
+        tmp_path,
+        b'{"choices":[{"message":{"role":"assistant","content":"ok"}}]}',
+        stream=False,
+    )
+
+    assert records[0]["backend_model"] == "qwen36"
+    assert records[0]["provider"] is None
+    assert records[0]["context_window"] is None
+
+
+def test_served_model_is_read_from_a_non_stream_body(tmp_path: Path) -> None:
+    """The name the backend reported for itself is its own statement, distinct from
+    both the alias and the name the gateway forwarded."""
+    body = json.dumps(
+        {
+            "id": "cmpl-1",
+            "model": SERVED,
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+        }
+    ).encode()
+
+    records = _record_for_body(tmp_path, body, stream=False)
+
+    assert records[0]["served_model"] == SERVED
+    assert records[0]["backend_model"] == "qwen36"
+    assert records[0]["model"] == "qwen36"
+
+
+def test_served_model_is_the_first_stream_chunk_that_names_one(tmp_path: Path) -> None:
+    """OpenAI-compatible servers leave ``model`` empty on some chunks; the first
+    non-empty one wins, and a later one does not overwrite it."""
+    body = (
+        b'data: {"id":"1","model":"","choices":[{"delta":{"content":"a"}}]}\n'
+        b'data: {"id":"2","model":"qwen3.8-flash-next","choices":[{"delta":{"content":"b"}}]}\n'
+        b'data: {"id":"3","model":"some-other-checkpoint","choices":[{"delta":{"content":"c"}}]}\n'
+        b"data: [DONE]\n"
+    )
+
+    records = _record_for_body(tmp_path, body, stream=True)
+
+    assert records[0]["served_model"] == SERVED
+
+
+def test_served_model_is_null_when_the_backend_names_nothing(tmp_path: Path) -> None:
+    """A backend that answers without the field leaves the record null rather than
+    restating what the gateway asked for, which is the difference this field
+    measures."""
+    records = _record_for_body(
+        tmp_path,
+        b'{"choices":[{"message":{"role":"assistant","content":"ok"}}]}',
+        stream=False,
+    )
+
+    assert records[0]["served_model"] is None
+
+
+def test_client_user_agent_is_recorded_and_truncated(tmp_path: Path) -> None:
+    """The client's own name is a property of the request, bounded at 200 characters
+    rather than at the 500 used for message previews."""
+    long_agent = "claude-code/1.9.0 " + "x" * 300
+
+    records = _record_for_body(
+        tmp_path,
+        b'{"choices":[{"message":{"role":"assistant","content":"ok"}}]}',
+        stream=False,
+        headers=[(b"user-agent", long_agent.encode())],
+    )
+
+    assert records[0]["client_user_agent"] == long_agent[:200]
+    assert len(records[0]["client_user_agent"]) == 200
+
+
+def test_client_user_agent_is_empty_when_the_client_sends_none(tmp_path: Path) -> None:
+    """Absent means empty, so the field is always readable and never a gap."""
+    records = _record_for_body(
+        tmp_path,
+        b'{"choices":[{"message":{"role":"assistant","content":"ok"}}]}',
+        stream=False,
+        headers=[],
+    )
+
+    assert records[0]["client_user_agent"] == ""
+
+
+def test_a_200_stream_carrying_an_error_event_is_logged_as_an_error(
+    tmp_path: Path,
+) -> None:
+    """An upstream failure inside a stream is a ``data: {"error": ...}`` event sent
+    after HTTP 200 was already committed.
+
+    Both providers do exactly this - ``OpenAIProvider`` catches ``HTTPStatusError``
+    and any other exception inside its event generator and yields an error event -
+    so the status line says nothing about it and the record used to read ``ok`` with
+    a null error.
+    """
+    body = (
+        b'data: {"model":"qwen3.8-flash-next","choices":[{"delta":{"content":"par"}}]}\n'
+        b'data: {"error":{"message":"Stream runtime error: CUDA out of memory",'
+        b'"type":"server_error","code":500}}\n'
+        b"data: [DONE]\n"
+    )
+
+    records = _record_for_body(tmp_path, body, stream=True)
+
+    assert len(records) == 1
+    record = records[0]
+    assert record["status"] == "error"
+    assert "CUDA out of memory" in record["error"]
+    # The stream completed, so the endpoint's wrapper has no outcome to state.
+    assert record["stream_outcome"] is None
+    assert record["answer_preview"] == ""
+
+
+def test_an_error_event_on_a_non_stream_body_is_logged_as_an_error(
+    tmp_path: Path,
+) -> None:
+    """The rule is about the body, not about the transport: whatever the status
+    line, an error event is an error."""
+    records = _record_for_body(
+        tmp_path,
+        b'{"error":{"message":"this model is overloaded","type":"server_error"}}',
+        stream=False,
+    )
+
+    assert records[0]["status"] == "error"
+    assert records[0]["error"] is not None
+    assert "overloaded" in records[0]["error"]
+
+
+def _record_for_stream(
+    tmp_path: Path,
+    events: list[bytes],
+    *,
+    raises: Exception | None = None,
+) -> dict[str, Any]:
+    """Log one streamed response drained through the endpoint's stream wrapper.
+
+    The wrapper is what decides the outcome, so driving it - rather than planting
+    the scope key the middleware reads - is what makes the recorded ``status`` a
+    reading of the real end-of-stream path.
+
+    Args:
+        tmp_path: Where to write the JSONL file.
+        events: The SSE chunks the provider generator yields.
+        raises: An exception the generator raises after those chunks, standing in
+            for a backend that dies mid-stream without sending an error event.
+
+    Returns:
+        The single record written.
+    """
+    log_file = tmp_path / "sessions.jsonl"
+
+    async def provider_generator():
+        for event in events:
+            yield event
+        if raises is not None:
+            raise raises
+
+    async def inner_app(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        wrapped = _wrap_stream_duration(
+            provider_generator(),
+            "openai",
+            ALIAS,
+            time.perf_counter(),
+            "test-req-stream",
+            _FakeRequest(scope),  # type: ignore[arg-type]
+        )
+        async for event in wrapped:
+            await send({"type": "http.response.body", "body": event})
+
+    async def mock_receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"{}"}
+
+    async def mock_send(message: dict[str, Any]) -> None:
+        return None
+
+    scope: dict[str, Any] = {
+        "type": "http",
+        "path": "/v1/chat/completions",
+        "request_id": "test-req-stream",
+        "headers": [],
+        "request_data": {
+            "model": ALIAS,
+            "stream": True,
+            "messages": [{"role": "user", "content": "Hello"}],
+        },
+        "session_intent": "DEFAULT",
+        "session_context_status": "disabled",
+    }
+
+    with patch("apps.gateway.session_log.get_settings") as mock_settings:
+        mock_settings.return_value = _make_settings(enabled=True, path=str(log_file))
+        asyncio.run(SessionLoggerMiddleware(inner_app)(scope, mock_receive, mock_send))
+
+    lines = log_file.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1, "a stream that failed mid-body still has to be recorded"
+    return json.loads(lines[0])
+
+
+def test_a_stream_that_raised_is_recorded_as_an_error(tmp_path: Path) -> None:
+    """A generator that raises leaves nothing in the body and propagates out of the
+    application call.
+
+    The record used to be skipped entirely on that path - the middleware built it
+    only after a clean return - so the failure left no trace at all.  The outcome and
+    the exception text travel on the scope, and the record is built in a finalizer.
+    """
+    record = _record_for_stream(
+        tmp_path,
+        [b'data: {"choices":[{"delta":{"content":"a"}}]}\n\n'],
+        raises=RuntimeError("upstream connection reset"),
+    )
+
+    assert record["stream"] is True
+    assert record["stream_outcome"] == "stream_error"
+    assert record["status"] == "error"
+    assert record["error"] == "upstream connection reset"
+
+
+def test_a_stream_drained_to_completion_is_recorded_as_ok(tmp_path: Path) -> None:
+    """The success path still reads ok, with a null error and a stated outcome."""
+    record = _record_for_stream(
+        tmp_path,
+        [
+            b'data: {"model":"qwen3.8-flash-next","choices":[{"delta":{"content":"a"}}]}\n\n',
+            b"data: [DONE]\n\n",
+        ],
+    )
+
+    assert record["stream_outcome"] == "stream_ok"
+    assert record["status"] == "ok"
+    assert record["error"] is None
+    assert record["served_model"] == SERVED
+
+
+def test_stream_outcome_is_null_for_a_non_stream_request(tmp_path: Path) -> None:
+    """A key left over from some other path cannot make a JSON request look like a
+    stream."""
+    records = _record_for_body(
+        tmp_path,
+        b'{"choices":[{"message":{"role":"assistant","content":"ok"}}]}',
+        stream=False,
+        scope_extra={"session_stream_outcome": "stream_ok"},
+    )
+
+    assert records[0]["stream_outcome"] is None
+    assert records[0]["status"] == "ok"
+
+
+def test_a_closed_stream_records_a_client_disconnect() -> None:
+    """Closing the generator before exhaustion is what a disconnect looks like from
+    the server side, and is a different outcome from a failure."""
+    scope: dict[str, Any] = {}
+
+    async def provider_generator():
+        yield b'data: {"choices":[{"delta":{"content":"a"}}]}\n\n'
+        yield b'data: {"choices":[{"delta":{"content":"b"}}]}\n\n'
+
+    async def drive() -> None:
+        wrapped = _wrap_stream_duration(
+            provider_generator(),
+            "openai",
+            ALIAS,
+            time.perf_counter(),
+            "test-req-disconnect",
+            _FakeRequest(scope),  # type: ignore[arg-type]
+        )
+        await anext(wrapped)
+        await wrapped.aclose()
+
+    asyncio.run(drive())
+
+    assert scope["session_stream_outcome"] == "stream_client_disconnect"
+    assert "session_stream_error" not in scope

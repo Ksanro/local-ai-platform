@@ -72,14 +72,21 @@ MAX_VALID_ID = "a" * MAX_SESSION_ID_LENGTH
 TOO_LONG_ID = "a" * (MAX_SESSION_ID_LENGTH + 1)
 
 #: The fields a record carried before this feature existed.  Off by default means
-#: a default record is still exactly this set and nothing more.
+#: a default record is still exactly this set and nothing more.  ``provider``,
+#: ``context_window``, ``served_model``, ``client_user_agent`` and
+#: ``stream_outcome`` joined it with the model-identity and stream-error fields.
 RECORD_FIELDS = {
     "timestamp",
     "request_id",
     "conversation_key",
     "model",
     "backend_model",
+    "provider",
+    "context_window",
+    "served_model",
+    "client_user_agent",
     "stream",
+    "stream_outcome",
     "n_messages",
     "last_user_message",
     "context",

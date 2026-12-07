@@ -46,13 +46,21 @@ ALL_SECRETS = (
 
 #: The fields a record carried before this feature existed.  The shape knob is
 #: off by default, so a default record is still exactly this and nothing more.
+#: ``provider``, ``context_window``, ``served_model``, ``client_user_agent`` and
+#: ``stream_outcome`` joined that set with the model-identity and stream-error
+#: fields, which are always written rather than opt-in.
 RECORD_FIELDS = {
     "timestamp",
     "request_id",
     "conversation_key",
     "model",
     "backend_model",
+    "provider",
+    "context_window",
+    "served_model",
+    "client_user_agent",
     "stream",
+    "stream_outcome",
     "n_messages",
     "last_user_message",
     "context",

@@ -136,6 +136,48 @@ The changed-file fields are counts, two booleans, and two state tokens.  Changed
 file paths, module names derived from them, symbol names, and Git output are
 never recorded.
 
+Model identity, client and stream outcome
+-----------------------------------------
+
+Six top-level fields say which model actually answered, who asked, and how the
+stream ended:
+
+* ``backend_model`` — the model name the gateway sent upstream, read from the
+  resolved model definition (``backend_model``, falling back to its ``model``)
+  exactly as ``ModelResolutionStage`` stores it, so it differs from ``model``
+  whenever ``models_config`` maps the client alias to another served name.  It
+  keeps this field's older fallback to the client alias when model resolution
+  produced no definition, because then the alias is the only name the request
+  has.
+* ``provider`` — the provider name that definition bound, or ``null`` when model
+  resolution did not run or failed.
+* ``context_window`` — the context window in tokens from that same definition, or
+  ``null`` under the same condition.
+* ``served_model`` — the model name the backend reported for itself, read from the
+  ``model`` field of the body this middleware already buffers (the first stream
+  chunk carrying a non-empty one, on a stream).  ``null`` when the backend stated
+  nothing, which is what separates "the backend did not answer that field" from
+  "the backend served the name we asked for".
+* ``client_user_agent`` — the request's ``User-Agent`` header truncated to 200
+  characters, ``""`` when the client sent none.  Client software is a property of
+  the request rather than of the pipeline, and the version string in that header
+  is what makes a per-client reading possible at all.
+* ``stream_outcome`` — how the stream ended as the endpoint's own wrapper saw it:
+  ``stream_ok``, ``stream_client_disconnect`` (the generator was closed before it
+  was exhausted), or ``stream_error`` (it raised).  ``null`` on a non-stream
+  request, and on a stream whose wrapper never ran because the request failed
+  before a stream was built.
+
+The last two change what record-level ``status`` and ``error`` mean
+(``context.status`` is a different field and still describes repository context):
+``status`` is ``"error"`` when the HTTP status is 4xx/5xx, when the buffered body
+carries a provider error event, or when ``stream_outcome`` is ``stream_error``.
+An error event is what an upstream failure arriving mid-stream looks like — HTTP
+200 is already committed by then, so the status line cannot carry it — and a
+raised stream normally leaves no event behind, in which case ``error`` holds the
+exception text the wrapper recorded instead.  ``error`` stays ``null`` when
+neither the status line, nor the body, nor the wrapper reported a failure.
+
 Client session correlation (``session``)
 ----------------------------------------
 
@@ -264,6 +306,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -294,7 +337,7 @@ def _truncate(value: Any, max_length: int = 500) -> str:
         return ""
     text = str(value)
     if len(text) > max_length:
-        return text[:500]
+        return text[:max_length]
     return text
 
 
@@ -369,6 +412,118 @@ def _extract_answer_preview(response_body: list[bytes], max_length: int = 500) -
             break
 
     return _truncate("".join(preview_parts), max_length)
+
+
+def _header_text(value: Any) -> str:
+    """Decode one ASGI header name or value to text.
+
+    Args:
+        value: The raw name or value, bytes on a real ASGI scope.
+
+    Returns:
+        The decoded text.
+    """
+    if isinstance(value, bytes):
+        return value.decode("latin-1")
+    return str(value)
+
+
+def _header_value(scope: dict[str, Any], name: str) -> str:
+    """Read one request header straight from the raw ASGI scope headers.
+
+    Args:
+        scope: The ASGI scope.
+        name: The lower-cased header name to look for; ASGI header names are
+            already lower-cased, this only guards the comparison.
+
+    Returns:
+        The header value, or ``""`` when the request carried no such header.
+    """
+    for key, value in scope.get("headers") or []:
+        if _header_text(key).lower() == name:
+            return _header_text(value)
+    return ""
+
+
+def _iter_body_payloads(response_body: list[bytes]) -> Iterator[dict[str, Any]]:
+    """Yield each JSON object the response body carries, oldest first.
+
+    Covers both shapes the gateway forwards: an SSE stream of ``data:`` lines,
+    where ``[DONE]`` and unparseable lines are skipped, and a single
+    non-streaming JSON document, after which the scan stops because there is
+    nothing else in it.
+
+    Args:
+        response_body: Raw response body bytes as they were sent.
+
+    Yields:
+        Each parsed JSON object found in the body.
+    """
+    try:
+        body_str = b"".join(response_body).decode("utf-8")
+    except UnicodeDecodeError:
+        return
+
+    for line in body_str.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        is_data_line = line.startswith("data:")
+        candidate = line[5:].strip() if is_data_line else line
+        if candidate == "[DONE]":
+            continue
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        yield parsed
+        if not is_data_line:
+            return
+
+
+def _served_model(response_body: list[bytes]) -> str | None:
+    """The model name the backend reported for itself, if it reported one.
+
+    OpenAI-compatible backends echo the checkpoint they actually served in the
+    ``model`` field of the JSON body or of each stream chunk - which is not
+    necessarily the name the gateway asked for, since a client alias is kept
+    stable while the served checkpoint changes.  The first payload carrying a
+    non-empty value wins.
+
+    Args:
+        response_body: Raw response body bytes as they were sent.
+
+    Returns:
+        The reported model name, or ``None`` when no payload carried one.
+    """
+    for payload in _iter_body_payloads(response_body):
+        served = payload.get("model")
+        if isinstance(served, str) and served:
+            return served
+    return None
+
+
+def _error_event(response_body: list[bytes]) -> str | None:
+    """The first provider error event carried in the response body.
+
+    Both providers turn an upstream failure that arrives inside a stream into a
+    ``data: {"error": {...}}`` event yielded after HTTP 200 was already sent, so
+    the status line alone cannot be where an error is read from.
+
+    Args:
+        response_body: Raw response body bytes as they were sent.
+
+    Returns:
+        The error text truncated to 500 characters, or ``None`` when the body
+        held no error event.
+    """
+    for payload in _iter_body_payloads(response_body):
+        error_value = payload.get("error")
+        if error_value is not None:
+            return _truncate(error_value, 500)
+    return None
 
 
 class SessionLogger:
@@ -484,26 +639,30 @@ class SessionLoggerMiddleware:
                 await send(message)
 
             # Call the next app in the chain.
-            await self._app(scope, receive, _send)
-
-            # Read metadata from request.scope (populated by chat.py).
-            record = self._build_record(
-                scope,
-                start_time,
-                response_status,
-                response_body,
-            )
-
-            logger_instance = SessionLogger(settings.session_log_path)
-
             try:
-                logger_instance.write(record)
-            except Exception:
-                logger.warning(
-                    "session_log write failed",
-                    exc_info=True,
+                await self._app(scope, receive, _send)
+            finally:
+                # Read metadata from request.scope (populated by chat.py).
+                # Built in a finalizer rather than after the call, because a stream
+                # whose generator raised propagates out of that call — and this
+                # record is the only place that outcome is ever written down.
+                record = self._build_record(
+                    scope,
+                    start_time,
+                    response_status,
+                    response_body,
                 )
-                # Drop the record — never affect the response.
+
+                logger_instance = SessionLogger(settings.session_log_path)
+
+                try:
+                    logger_instance.write(record)
+                except Exception:
+                    logger.warning(
+                        "session_log write failed",
+                        exc_info=True,
+                    )
+                    # Drop the record — never affect the response.
         except Exception:
             logger.warning(
                 "session_log middleware failed",
@@ -600,8 +759,25 @@ class SessionLoggerMiddleware:
         if ignored := scope.get("session_planning_context_intent_ignored", ""):
             planning["context_intent_ignored"] = ignored
 
-        # Backend model.
+        # Backend model, and the rest of the identity the resolution stage read.
+        # ``backend_model`` keeps its older fallback to the client alias: a request
+        # whose resolution produced no definition has no other name to state.  A
+        # provider and a context window have no alias to fall back to, so they
+        # state null instead.
         backend_model = scope.get("session_backend_model", model)
+        scope_provider = scope.get("session_provider")
+        provider = scope_provider if isinstance(scope_provider, str) and scope_provider else None
+        scope_context_window = scope.get("session_context_window")
+        context_window = (
+            scope_context_window
+            if isinstance(scope_context_window, int) and not isinstance(scope_context_window, bool)
+            else None
+        )
+        # The name the backend gave the model it actually served, and the client's
+        # own self-reported name (bounded shorter than a message preview: a
+        # User-Agent is never the text under analysis).
+        served_model = _served_model(response_body)
+        client_user_agent = _truncate(_header_value(scope, "user-agent"), 200)
 
         # --- usage (from provider response) ---
         usage: dict[str, Any] = {"prompt_tokens": None, "completion_tokens": None}
@@ -704,33 +880,27 @@ class SessionLoggerMiddleware:
                 stages_breakdown[key] = round(float(val), 1)
 
         # --- status and error ---
+        # An error is read from the buffered body as well as from the status line.
+        # Both providers forward an upstream failure that arrives inside a stream as
+        # a ``data: {"error": ...}`` event, and HTTP 200 has already been committed
+        # by the time it is sent, so the status line cannot carry it.  A stream
+        # whose generator raised instead usually leaves no event behind at all, so
+        # the outcome the endpoint's own wrapper wrote is the third place a failure
+        # can be recorded.
+        error = _error_event(response_body)
         status = "ok" if response_status < 400 else "error"
-        error = None
-        if status == "error" and response_body:
-            try:
-                body_str = b"".join(response_body).decode("utf-8")
-                for line in body_str.split("\n"):
-                    line = line.strip()
-                    if line.startswith("data: "):
-                        data_str = line[6:]
-                        if data_str != "[DONE]":
-                            try:
-                                chunk = json.loads(data_str)
-                                if "error" in chunk:
-                                    error = _truncate(str(chunk["error"]), 500)
-                                    break
-                            except json.JSONDecodeError:
-                                pass
-                    else:
-                        try:
-                            parsed = json.loads(line)
-                            if "error" in parsed:
-                                error = _truncate(str(parsed["error"]), 500)
-                                break
-                        except json.JSONDecodeError:
-                            pass
-            except UnicodeDecodeError:
-                pass
+        if error is not None:
+            status = "error"
+        scope_stream_outcome = scope.get("session_stream_outcome") if stream else None
+        stream_outcome = (
+            scope_stream_outcome
+            if isinstance(scope_stream_outcome, str) and scope_stream_outcome
+            else None
+        )
+        if stream_outcome == "stream_error":
+            status = "error"
+            if error is None:
+                error = _truncate(scope.get("session_stream_error"), 500) or None
 
         # --- answer preview ---
         answer_preview = ""
@@ -743,7 +913,12 @@ class SessionLoggerMiddleware:
             "conversation_key": conversation_key,
             "model": model,
             "backend_model": backend_model,
+            "provider": provider,
+            "context_window": context_window,
+            "served_model": served_model,
+            "client_user_agent": client_user_agent,
             "stream": stream,
+            "stream_outcome": stream_outcome,
             "n_messages": n_messages,
             "last_user_message": last_user_message,
             "context": context,

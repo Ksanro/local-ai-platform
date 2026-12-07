@@ -301,13 +301,35 @@ def _surface_session_metadata(
         scope["session_estimated_tokens"] = 0
         scope["session_context_max_tokens"] = 0
 
-    # --- Backend model from provider stage ---
-    provider_result = stage_results.get("provider")
-    if provider_result is not None and provider_result.data is not None:
-        data = provider_result.data
-        backend_model = data.get("backend_model") if isinstance(data, dict) else None
+    # --- Model identity from the model-resolution stage ---
+    # The provider stage hands back the backend's response body and never a
+    # "backend_model" key, so reading it there left this scope key unset and every
+    # record fell back to the client alias - the one name the field was meant to
+    # distinguish itself from.  The resolution stage's data *is* the ResolvedModel,
+    # and the fallback below is the one ModelResolutionStage stores as
+    # ``context.backend_model``.  Provider and context window come from the same
+    # definition, and stay null when the stage did not run or failed: neither has
+    # an alias worth guessing at.
+    scope["session_provider"] = None
+    scope["session_context_window"] = None
+    resolution_result = stage_results.get("model_resolution")
+    definition = (
+        getattr(resolution_result.data, "definition", None)
+        if resolution_result is not None
+        else None
+    )
+    if definition is not None:
+        backend_model = (
+            getattr(definition, "backend_model", None) or getattr(definition, "model", None)
+        )
         if backend_model:
             scope["session_backend_model"] = backend_model
+        resolved_provider = getattr(definition, "provider", None)
+        if isinstance(resolved_provider, str) and resolved_provider:
+            scope["session_provider"] = resolved_provider
+        resolved_window = getattr(definition, "context_window", None)
+        if isinstance(resolved_window, int) and not isinstance(resolved_window, bool):
+            scope["session_context_window"] = resolved_window
 
     # --- Stage durations for timing breakdown ---
     # Extract duration from each PipelineStageResult and write onto scope.
@@ -520,7 +542,12 @@ def _wrap_stream_duration(
     Also writes ``session_provider_wait_ms`` and ``session_ttft_ms``
     onto ``request.scope`` so the session logger can capture the true
     streaming drain time (which otherwise reads ~0 because the provider
-    stage returns a lazy generator immediately).
+    stage returns a lazy generator immediately), together with
+    ``session_stream_outcome`` - ``stream_ok``,
+    ``stream_client_disconnect`` or ``stream_error`` - and
+    ``session_stream_error`` when the generator raised, since the
+    middleware records the response long after the stream ended and
+    cannot see any of that itself.
 
     Args:
         generator: The async generator returned by the provider.
@@ -537,6 +564,7 @@ def _wrap_stream_duration(
 
     async def _wrapped() -> Any:
         status = "stream_ok"
+        error_text: str | None = None
         ttft: float | None = None
         gen_start: float = time.perf_counter()
         try:
@@ -549,8 +577,9 @@ def _wrap_stream_duration(
         except GeneratorExit:
             status = "stream_client_disconnect"
             raise
-        except Exception:
+        except Exception as exc:
             status = "stream_error"
+            error_text = str(exc)
             raise
         finally:
             elapsed = time.perf_counter() - start_time
@@ -562,6 +591,13 @@ def _wrap_stream_duration(
                 scope = request.scope
                 scope["session_provider_wait_ms"] = round(drain_ms, 1)
                 scope["session_ttft_ms"] = ttft_ms_val
+                # The session logger builds its record after this generator is
+                # done, so how the stream ended - and what it raised with, which is
+                # all a mid-stream failure leaves behind when the providers turn the
+                # failure into an SSE error event instead - travels on the scope.
+                scope["session_stream_outcome"] = status
+                if error_text is not None:
+                    scope["session_stream_error"] = error_text
 
             ttft_str = f" ttft={ttft:.3f}" if ttft is not None else ""
             logger.info(
